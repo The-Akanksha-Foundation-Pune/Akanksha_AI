@@ -2,6 +2,7 @@
 import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '../../schema.js';
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
+import { suggestMap } from './map.js';
 import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases } from '../../access.js';
 import { tableNotes } from '../memory/index.js';
 
@@ -107,6 +108,30 @@ export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = 
   valueCache.set(key, { at: Date.now(), values });
   return values.slice(0, max);
 }
+
+// One read-only statement for another module (coverage), under the same rules as run_sql: the role's
+// table and column rules, the read-only guard, a time limit, and a row in sql_runs. `linkToMessage: false`
+// leaves the message id off the sql_runs row, so the run is not listed as one of the answer's own queries.
+export async function guardedQuery(ctx, sql, { maxRows = 20, timeoutMs = 8000, linkToMessage = true } = {}) {
+  if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('Only a SELECT is allowed here');
+  await enforceVisibility(ctx, sql);
+  const started = Date.now();
+  let result, error = null;
+  try {
+    result = await runReadOnlySql(ctx.database, sql, { maxRows, timeoutMs });
+  } catch (err) {
+    error = err.message;
+  }
+  appWrite(
+    `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [linkToMessage ? ctx.messageId : null, ctx.conversationId, ctx.userId, ctx.database, sql, JSON.stringify(tablesIn(sql)), result?.rowCount ?? null, result?.truncated ? 1 : 0, Date.now() - started, error],
+  );
+  if (error) throw new Error(error);
+  return result;
+}
+
+export { tablesIn };
 
 export default {
   name: 'sql',
@@ -215,9 +240,18 @@ export default {
           if (result.rowCount > PREVIEW_ROWS) content = renderResult({ ...result, rows: result.rows.slice(0, PREVIEW_ROWS), truncated: true }, all);
           content += `\n\n[The ${Math.min(result.rowCount, cap)} rows of this result will be printed for the user as a table directly below your answer. Do not retype them. Write a short lead-in and observations only.]`;
         }
+        // Charts (and the map, which is a chart of schools) are drawn only when the admin setting is on.
+        const chart = (await getSetting('charts.enabled', '0')) === '1' ? suggestChart(result.rows) : null;
+        const map = chart ? await suggestMap(chart).catch(() => null) : null;
+        if (chart) {
+          // kept with the answer (message_extras) so a reopened chat still shows them; the last two are enough
+          const extras = (ctx.extras ||= {});
+          extras.charts = [...(extras.charts || []), { spec: chart, sql }].slice(-2);
+          if (map) extras.map = map;
+        }
         return {
           content,
-          ui: { rowCount: result.rowCount, truncated: result.truncated, columns: Object.keys(result.rows[0] || {}), durationMs, chart: (await getSetting('charts.enabled', '0')) === '1' ? suggestChart(result.rows) : null },
+          ui: { rowCount: result.rowCount, truncated: result.truncated, columns: Object.keys(result.rows[0] || {}), durationMs, chart, map },
         };
       },
     },
