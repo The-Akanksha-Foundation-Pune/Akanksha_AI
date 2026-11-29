@@ -2,6 +2,20 @@
 const SERIES = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)']
 const fmt = (n) => (Math.abs(n) >= 1000 ? n.toLocaleString() : Number.isInteger(n) ? String(n) : n.toFixed(2))
 const niceMax = (m) => { if (m <= 0) return 1; const p = 10 ** Math.floor(Math.log10(m)); const s = m / p; return (s <= 1 ? 1 : s <= 2 ? 2 : s <= 5 ? 5 : 10) * p }
+// "Light into answers" reveal (user request, 29 Nov 2026): when an answer has just landed, a small prism sits
+// at the chart's edge, rays in the spinner's seven colours run out to where each bar will stand, and the
+// bars grow from them. Plays once, on the answer that just arrived; styles in App.css under "Chart reveal".
+const RAYS = ['#FF3B30', '#FF9500', '#FFD60A', '#34C759', '#0091B8', '#00578C', '#7567FB']
+function Reveal({ from, targets }) {
+  const [x, y] = from
+  return (
+    <g className="reveal" aria-hidden="true">
+      {targets.map(([tx, ty], i) => <line key={i} className="reveal-ray" style={{ '--i': i }} pathLength="1" x1={x} y1={y} x2={tx} y2={ty} stroke={RAYS[i % RAYS.length]} />)}
+      <polygon className="reveal-prism" points={`${x},${y - 11} ${x - 10},${y + 7} ${x + 10},${y + 7}`} />
+    </g>
+  )
+}
+
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 function Legend({ y }) {
@@ -9,7 +23,7 @@ function Legend({ y }) {
   return <div className="chart-legend">{y.map((name, i) => <span key={name} style={{ '--sw': SERIES[i] }}>{name}</span>)}</div>
 }
 
-function Bars({ spec, width }) {
+function Bars({ spec, width, reveal }) {
   const { data, y } = spec
   const H = 220, mL = 44, mR = 8, mT = 8, mB = 44
   const W = Math.max(width, 240)
@@ -18,33 +32,35 @@ function Bars({ spec, width }) {
   const group = innerW / data.length, barW = Math.min(32, (group * 0.7) / y.length)
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * max)
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img">
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" className={reveal ? 'revealing up' : undefined}>
       {ticks.map((t) => { const yy = mT + innerH - (t / max) * innerH; return <g key={t}><line x1={mL} x2={W - mR} y1={yy} y2={yy} className="grid" /><text x={mL - 6} y={yy} dy="0.35em" textAnchor="end" className="tick">{fmt(t)}</text></g> })}
       {data.map((r, i) => {
         const gx = mL + i * group + (group - barW * y.length) / 2
         return <g key={r[0]}>
-          {y.map((_, s) => { const h = (r[s + 1] / max) * innerH; return <rect key={s} x={gx + s * barW} y={mT + innerH - h} width={barW - 2} height={Math.max(0, h)} rx="3" fill={SERIES[s]}><title>{`${r[0]} · ${y[s]}: ${fmt(r[s + 1])}`}</title></rect> })}
+          {y.map((_, s) => { const h = (r[s + 1] / max) * innerH; return <rect key={s} className="bar" style={{ '--i': i }} x={gx + s * barW} y={mT + innerH - h} width={barW - 2} height={Math.max(0, h)} rx="3" fill={SERIES[s]}><title>{`${r[0]} · ${y[s]}: ${fmt(r[s + 1])}`}</title></rect> })}
           {y.length === 1 && data.length <= 12 && <text x={gx + barW / 2 - 1} y={mT + innerH - (r[1] / max) * innerH - 4} textAnchor="middle" className="val">{fmt(r[1])}</text>}
           <text x={gx + (barW * y.length) / 2} y={H - mB + 14} textAnchor="middle" className="tick" transform={data.length > 6 ? `rotate(-30 ${gx + (barW * y.length) / 2} ${H - mB + 14})` : undefined}>{short(r[0], data.length > 6 ? 12 : 16)}</text>
         </g>
       })}
       <line x1={mL} x2={W - mR} y1={mT + innerH} y2={mT + innerH} className="axis" />
+      {reveal && <Reveal from={[16, mT + innerH * 0.5]} targets={data.map((r, i) => [mL + i * group + group / 2, mT + innerH - (r[1] / max) * innerH])} />}
     </svg>
   )
 }
 
-function HBars({ spec, width }) {
+function HBars({ spec, width, reveal }) {
   const { data, y } = spec
   const rowH = 22 * y.length + 6, mL = 120, mR = 56, mT = 6
   const W = Math.max(width, 240), H = mT + data.length * rowH + 6
   const max = Math.max(...data.flatMap((r) => r.slice(1))) || 1
   const innerW = W - mL - mR
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img">
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" className={reveal ? 'revealing across' : undefined}>
       {data.map((r, i) => <g key={r[0]} transform={`translate(0,${mT + i * rowH})`}>
         <text x={mL - 8} y={rowH / 2} dy="0.35em" textAnchor="end" className="tick"><title>{r[0]}</title>{short(r[0], 18)}</text>
-        {y.map((_, s) => { const w = (r[s + 1] / max) * innerW; const yy = 3 + s * 22; return <g key={s}><rect x={mL} y={yy} width={Math.max(0, w)} height="16" rx="3" fill={SERIES[s]}><title>{`${r[0]} · ${y[s]}: ${fmt(r[s + 1])}`}</title></rect><text x={mL + w + 6} y={yy + 8} dy="0.35em" className="val">{fmt(r[s + 1])}</text></g> })}
+        {y.map((_, s) => { const w = (r[s + 1] / max) * innerW; const yy = 3 + s * 22; return <g key={s}><rect className="bar" style={{ '--i': i }} x={mL} y={yy} width={Math.max(0, w)} height="16" rx="3" fill={SERIES[s]}><title>{`${r[0]} · ${y[s]}: ${fmt(r[s + 1])}`}</title></rect><text x={mL + w + 6} y={yy + 8} dy="0.35em" className="val">{fmt(r[s + 1])}</text></g> })}
       </g>)}
+      {reveal && <Reveal from={[14, H / 2]} targets={data.slice(0, 40).map((r, i) => [mL + (r[1] / max) * innerW, mT + i * rowH + 11])} />}
     </svg>
   )
 }
@@ -93,10 +109,10 @@ function Pie({ spec, width }) {
   )
 }
 
-export default function Chart({ spec, type, width = 640 }) {
+export default function Chart({ spec, type, width = 640, reveal = false }) {
   const t = type || spec.type
-  if (t === 'line') return <><Legend y={spec.y} /><Lines spec={spec} width={width} /></>
-  if (t === 'hbar') return <><Legend y={spec.y} /><HBars spec={spec} width={width} /></>
-  if (t === 'pie') return <Pie spec={spec} width={width} />
-  return <><Legend y={spec.y} /><Bars spec={spec} width={width} /></>
+  if (t === 'line') return <><Legend y={spec.y} /><div className={reveal ? 'reveal-fade' : undefined}><Lines spec={spec} width={width} /></div></>
+  if (t === 'hbar') return <><Legend y={spec.y} /><HBars spec={spec} width={width} reveal={reveal} /></>
+  if (t === 'pie') return <div className={reveal ? 'reveal-fade' : undefined}><Pie spec={spec} width={width} /></div>
+  return <><Legend y={spec.y} /><Bars spec={spec} width={width} reveal={reveal} /></>
 }

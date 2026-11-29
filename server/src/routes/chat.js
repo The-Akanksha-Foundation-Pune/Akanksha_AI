@@ -3,7 +3,7 @@ import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import { loadSchema, clearSchemaCache } from '../schema.js';
 import { listDatabases, assertDatabase, refreshPool, defaultDatabase } from '../db.js';
-import { getSetting, getNumberSetting } from '../appDb.js';
+import { getSetting, getNumberSetting, appWrite } from '../appDb.js';
 import { buildSystem, buildTools, describeTool, executeTool, runHook, runGate } from '../registry.js';
 import { filterDatabases, allowedTableSet, canUseDatabase } from '../access.js';
 import { rulesText, rulesChangedAt } from '../rules.js';
@@ -240,6 +240,10 @@ router.post('/', async (req, res) => {
     await runHook('afterResponse', ctx, info);
     if (conv) {
       await finishMessage(assistantId, { content: streamedText, status: 'complete' });
+      // What belongs to the answer besides its text (coverage strip, chart and map data): migration 011.
+      if (ctx.extras && Object.keys(ctx.extras).length) {
+        await appWrite('INSERT INTO message_extras (message_id, extras) VALUES (?, ?) ON DUPLICATE KEY UPDATE extras = VALUES(extras)', [assistantId, JSON.stringify(ctx.extras)]);
+      }
       await touchConversation(conv.id, { model: final?.model });
       maybeCompact(conv.id, historyTurns); // runs in the background; next request picks up the summary
     }

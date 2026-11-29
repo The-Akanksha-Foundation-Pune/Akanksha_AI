@@ -12,6 +12,7 @@ import OnlinePeople from './modules/people.jsx'
 import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
 import ClarifyDialog from './modules/clarify.jsx'
+import BoardPage from './modules/boards.jsx'
 import './App.css'
 
 const STORAGE_KEY = 'akanksha_ai_conversations'
@@ -61,6 +62,9 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   const [adminOpen, setAdminOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
   const [prefsOpen, setPrefsOpen] = useState(false)
+  const [boardOpen, setBoardOpen] = useState(false) // the team board of pinned answers
+  const [fact, setFact] = useState(null) // today's fact from the records, shown on the empty chat
+  useEffect(() => { fetch('/api/modules/daily/today').then((r) => (r.ok ? r.json() : null)).then((d) => d?.fact && setFact(d.fact)).catch(() => {}) }, [])
   const [quota, setQuota] = useState(null)
   const loadQuota = () => fetch('/api/modules/quota/me').then((r) => (r.ok ? r.json() : null)).then((q) => q && setQuota(q)).catch(() => {})
   const [credits, setCredits] = useState(null) // { granted, spent, balance }, or null when no credit limit applies
@@ -335,8 +339,10 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             patchAssistant({ clarify: { questions: payload.questions, open: true } })
           } else if (event === 'tool') {
             if (payload.module === 'clarify') continue // shown as a dialog, not as a step
+            if (payload.module === 'coverage') continue // drawn as the strip under the answer, not as a step
             patchAssistant((m) => ({ steps: [...(m.steps || []), { id: payload.id, module: payload.module, tool: payload.tool, ui: payload.ui || {}, status: 'running' }] }))
           } else if (event === 'tool_result') {
+            if (payload.ui?.coverage) patchAssistant((m) => ({ extras: { ...(m.extras || {}), coverage: payload.ui.coverage } }))
             patchAssistant((m) => ({
               steps: (m.steps || []).map((s) => (s.id === payload.id ? { ...s, status: payload.error ? 'error' : 'done', error: payload.error, ui: { ...s.ui, ...(payload.ui || {}) } } : s)),
             }))
@@ -352,7 +358,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           }
         }
       }
-      patchAssistant({ pending: false })
+      patchAssistant({ pending: false, fresh: true }) // fresh: this answer arrived just now, so its chart plays the reveal
     } catch (err) {
       if (err.name === 'AbortError') patchAssistant({ pending: false })
       else patchAssistant({ pending: false, error: err.message })
@@ -376,15 +382,16 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           <div className="brand"><PrismMark size={34} mode={streaming ? 'loop' : 'once'} />Prism</div>
           <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">‹</button>
         </div>
-        <button className="new-chat" onClick={() => { setGuideOpen(false); createChat() }}>＋ New chat</button>
-        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(true) }}>What can I ask?</button>
+        <button className="new-chat" onClick={() => { setGuideOpen(false); setBoardOpen(false); createChat() }}>＋ New chat</button>
+        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setGuideOpen(true) }}>What can I ask?</button>
+        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(true) }}>Team board</button>
 
         <div className="conv-list">
           {recentChats.map((c) => (
             <button
               key={c.id}
               className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-              onClick={() => { setGuideOpen(false); setActiveId(c.id) }}
+              onClick={() => { setGuideOpen(false); setBoardOpen(false); setActiveId(c.id) }}
             >
               <span className="title" title={c.title}>{c.title}</span>
               <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
@@ -393,7 +400,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
         </div>
 
         <div className="sidebar-user">
-          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
+          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setBoardOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
         </div>
       </aside>
 
@@ -402,7 +409,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           {!sidebarOpen && (
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>
           )}
-          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : active.title}</div>
+          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : active.title}</div>
           {!adminOpen && (
             <span className="db-picker" title={canPickDb ? 'Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.' : 'The database is picked automatically for each question.'}>
               <select
@@ -444,7 +451,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
         {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : (<>
+        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : (<>
 
         <section className="messages">
           {activeMessages.length === 0 ? (
@@ -452,6 +459,13 @@ function ChatApp({ user, tetherUrl, onLogout }) {
               <h1>Ask about your data</h1>
               <p>{autoDb ? 'Prism picks the right database for your question and runs read-only queries to answer.' : `Prism can see every table in ${dbName || 'the database'} and runs read-only queries to answer.`}</p>
               <p className="empty-guide"><button type="button" className="link-btn" onClick={() => setGuideOpen(true)}>See everything you can ask about →</button></p>
+              {fact && (
+                <div className="fact">
+                  <span className="fact-tag">From the records today</span>
+                  <span className="fact-text">{fact.headline}</span>
+                  <button type="button" className="link-btn" onClick={() => send(fact.question)}>Look into this →</button>
+                </div>
+              )}
               <div className="suggestions">
                 {SUGGESTIONS.map((s) => (
                   <button key={s} className="suggestion" onClick={() => send(s)}>{s}</button>

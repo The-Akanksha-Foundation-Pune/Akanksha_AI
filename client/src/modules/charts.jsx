@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Chart from './Chart.jsx'
 
 // One card per chartable query result in an answer. Nothing here touches the model.
-function ChartCard({ step, index, onChange, defaultHidden }) {
+function ChartCard({ step, index, onChange, defaultHidden, reveal }) {
   const spec = step.ui.chart
   const [type, setType] = useState(step.chartType || spec.type)
   const [hidden, setHidden] = useState(step.chartHidden ?? defaultHidden)
@@ -33,17 +33,19 @@ function ChartCard({ step, index, onChange, defaultHidden }) {
           <button type="button" className="type-btn" onClick={toggle}>{hidden ? 'Show chart' : 'Hide'}</button>
         </span>
       </div>
-      {!hidden && <div className="chart-body" ref={ref}><Chart spec={spec} type={type} width={width} /></div>}
+      {!hidden && <div className="chart-body" ref={ref}><Chart spec={spec} type={type} width={width} reveal={reveal} /></div>}
     </div>
   )
 }
 
 export default function ChartsBlock({ message, onStepChange }) {
-  const steps = (message.steps || []).map((s, i) => [s, i]).filter(([s]) => s.module === 'sql' && s.status === 'done' && s.ui?.chart)
+  let steps = (message.steps || []).map((s, i) => [s, i]).filter(([s]) => s.module === 'sql' && s.status === 'done' && s.ui?.chart)
+  // A reopened chat has no live steps; its charts come back from what the server kept with the answer (message_extras).
+  if (!steps.length) steps = (message.extras?.charts || []).map((c, k) => [{ id: `kept-${k}`, ui: { chart: c.spec, sql: c.sql } }, k])
   if (!steps.length || message.pending) return null
   return (
     <div className="charts">
-      {steps.map(([s, i], k) => <ChartCard key={s.id} step={s} index={i} defaultHidden={k < steps.length - 1} onChange={(patch) => onStepChange?.(s.id, patch)} />)}
+      {steps.map(([s, i], k) => <ChartCard key={s.id} step={s} index={i} defaultHidden={k < steps.length - 1} reveal={!!message.fresh && k === steps.length - 1} onChange={(patch) => onStepChange?.(s.id, patch)} />)}
     </div>
   )
 }

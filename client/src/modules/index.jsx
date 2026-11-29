@@ -3,6 +3,9 @@ import SqlStep from './sql.jsx'
 import ExportAction from './export.jsx'
 import FeedbackAction from './feedback.jsx'
 import ChartsBlock from './charts.jsx'
+import CoverageBlock from './coverage.jsx'
+import MapBlock from './map.jsx'
+import { PinAction } from './boards.jsx'
 
 function GenericStep({ step }) {
   const { status, error, tool, ui = {} } = step
@@ -16,9 +19,9 @@ function GenericStep({ step }) {
 }
 
 export const STEP_RENDERERS = { sql: SqlStep }
-export const MESSAGE_ACTIONS = [FeedbackAction, ExportAction]
+export const MESSAGE_ACTIONS = [FeedbackAction, ExportAction, PinAction]
 // Blocks rendered after an answer's text (charts, tables, files).
-export const MESSAGE_BLOCKS = [ChartsBlock]
+export const MESSAGE_BLOCKS = [CoverageBlock, ChartsBlock, MapBlock]
 
 export function renderStep(step) {
   const Renderer = STEP_RENDERERS[step.module] || GenericStep
