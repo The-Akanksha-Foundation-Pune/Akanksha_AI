@@ -108,6 +108,19 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     `fams_mysql_dev` or `consultant_mgmt`. If the database in use is not `AFDW`, ask the person to
     ask again in a new chat.
 
+- **Visits.** Any question about visits (IT visits, school visits by the technology team, who
+  visited which school and when, what was found on a visit, schools not visited for a while) is
+  answered from the `tether_forms` database, and only from it.
+  - `it_visit_submissions` has one row per visit form: the school, the person who visited, the date,
+    the type of visit and its status. The multi-select answers (device issues, applications used)
+    are inside `answers_json`. The `it_visit_submission_*` tables hold the files and the log of each
+    form.
+  - School names ending in `TEST` are test rows. Leave them out of every figure.
+  - Never answer a visit question from `IT_helpdesk`: that database holds helpdesk tickets, not
+    visits. A question about tickets, turnaround or SLA still goes to `IT_helpdesk`.
+  - If the database in use is not `tether_forms`, do not run a query for a visit question. Ask the
+    person to ask it again in a new chat so that the visit records are opened.
+
 ## Say what the records cover, and what they do not
 
 The records are not complete for every school, year and topic. A programme or a system usually started

@@ -74,6 +74,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   }, [])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over
   // On narrow screens the sidebar overlays the chat, so it starts closed there.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720)
   const [tables, setTables] = useState([])
@@ -104,7 +105,11 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     if (!active || active.local || active.messages !== undefined) return
     fetchMessages(active.id).then((messages) => updateConversation(active.id, (c) => ({ ...c, messages })))
   }, [active?.id])
-  const activeMessages = active?.messages || []
+  const storedMessages = active?.messages || []
+  // While the database is being picked and the chat created, nothing is in the chat yet: show the question and the spinner at once.
+  const activeMessages = asking && asking.chatId === active?.id
+    ? [...storedMessages, { id: 'asking-user', role: 'user', content: asking.text, createdAt: asking.at }, { id: 'asking-assistant', role: 'assistant', content: '', steps: [], pending: true }]
+    : storedMessages
 
 
   const loadDatabases = async (refresh = false) => {
@@ -220,6 +225,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     let convId = active.id
     setInput('')
     setStreaming(true)
+    setAsking({ chatId: convId, text, at: Date.now() })
 
     // Auto mode asks the server which database fits the question: always for a new chat, and for a follow-up so the
     // chat can move when the question is about other data. Any failure keeps the chat's database (or the last one used).
@@ -252,6 +258,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
         convId = serverId
       } catch (err) {
         setStreaming(false)
+        setAsking(null)
         updateConversation(convId, (c) => ({ ...c, messages: [...(c.messages || []), { id: uid(), role: 'assistant', content: '', error: err.message, steps: [] }] }))
         return
       }
@@ -261,6 +268,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     const assistantMsg = { id: crypto.randomUUID(), role: 'assistant', content: '', steps: [], pending: true }
     const history = [...(active.messages || []), userMsg]
 
+    setAsking(null)
     updateConversation(convId, (c) => ({
       ...c,
       title: (c.messages || []).length === 0 ? text.slice(0, 80) : c.title,
