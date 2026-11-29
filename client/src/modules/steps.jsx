@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { renderStep } from './index.jsx'
+import PrismSpinner from './PrismSpinner.jsx'
 
-// Shown while Claude is working. Rotates through classroom phrases instead of listing queries.
+// Shown while Prism is working: the dots and a phrase as before, and the Prism spinner in the centre below (user request, 29 Nov 2026). Rotates through classroom phrases instead of listing queries.
 const PHRASES = [
   'Taking attendance…', 'Opening the register…', 'Checking the timetable…', 'Ringing the school bell…',
   'Counting heads in the classroom…', 'Sharpening the pencils…', 'Wiping the blackboard…', 'Collecting the worksheets…',
@@ -21,10 +22,13 @@ export function WorkingLine({ tick }) {
     return () => clearInterval(id)
   }, [])
   return (
-    <div className="working" aria-live="polite">
-      <span className="working-dots"><i /><i /><i /></span>
-      <span key={phrase} className="working-text">{phrase}</span>
-    </div>
+    <>
+      <div className="working" aria-live="polite">
+        <span className="working-dots"><i /><i /><i /></span>
+        <span key={phrase} className="working-text">{phrase}</span>
+      </div>
+      <div className="working-spinner"><PrismSpinner size={96} /></div>
+    </>
   )
 }
 
