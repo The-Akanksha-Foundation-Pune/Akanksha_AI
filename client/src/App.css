@@ -246,7 +246,7 @@
 .db-pill + .model-pill { margin-left: 8px; }
 
 /* ---------- Message actions ---------- */
-.msg-actions { display: flex; gap: 8px; margin-top: 10px; }
+.msg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .action-btn { font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
 .action-btn:hover { color: var(--text); border-color: var(--accent); }
 .action-btn:disabled { opacity: .5; cursor: default; }
@@ -594,3 +594,17 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .pin-answer { font-size: 14px; max-height: 260px; overflow: auto; padding-right: 6px; border-bottom: 1px solid var(--border); }
 .pin-answer.open { max-height: none; overflow: visible; border-bottom: none; }
 .pin-foot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+
+/* ---------- Slides download: the button, and the list of looks beside it (modules/export.jsx) ---------- */
+.deck-btn { position: relative; display: inline-flex; }
+.deck-btn > .action-btn:first-child { border-radius: 999px 0 0 999px; }
+.deck-btn > .deck-more { border-radius: 0 999px 999px 0; border-left: none; padding: 5px 9px 5px 7px; }
+.deck-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20; width: 230px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(var(--shadow), .14); display: flex; flex-direction: column; gap: 2px; }
+.deck-menu-head, .deck-menu-foot { font-size: 11.5px; color: var(--muted); padding: 4px 8px; line-height: 1.4; }
+.deck-menu-head { font-weight: 600; }
+.deck-theme { display: flex; align-items: center; gap: 10px; font: inherit; font-size: 13.5px; color: var(--text); text-align: left; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
+.deck-theme:hover, .deck-theme:focus-visible { background: var(--accent-soft); outline: none; }
+.deck-theme.on { border-color: var(--accent); background: var(--accent-soft); }
+.deck-theme em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--muted); }
+.deck-swatch { display: inline-flex; border-radius: 5px; overflow: hidden; border: 1px solid var(--border); flex-shrink: 0; }
+.deck-swatch i { width: 13px; height: 18px; display: block; }
