@@ -6,6 +6,7 @@
 //   - inside a visible database, `deny` rules with a table hide that table; `allow` rules with tables
 //     (when any exist for that database) restrict the role to just those tables.
 import { appPool, allSettings } from './appDb.js';
+import { loadSchema } from './schema.js';
 
 let cache = { at: 0, rules: [] };
 const TTL = 30_000;
@@ -72,33 +73,126 @@ export async function scopeFor(database) {
   try { const list = JSON.parse(raw); return Array.isArray(list) ? new Set(list) : null; } catch { return null; }
 }
 
-// Tables of another app that hold its private workings, not Akanksha's records: people's messages to each other,
-// sign-in sessions, who is online, the audit trail, the admin list. Nobody can ask Prism about them, admins
-// included, whether the database is the chat's own or reached through a link.
+// ---- Private data: closed to everyone, admins included (user request, 3 Dec 2026). ----
+// An audit found that Prism would hand any signed-in person passwords, sign-in tokens, bank account numbers,
+// Aadhaar and PAN numbers, phone numbers and home addresses, because nothing said otherwise. These lists are the
+// lock: a private table is left out of the schema and refused by run_sql; a private column is left out of every
+// table of its database and any query that names it is refused. Role rules in access_rules cannot open them.
+// Personal details that are useful as grouped figures (date of birth, religion, caste, income) are not here:
+// they are covered by the "Private information" rule in server/prompts/RULES.md.
+
+// Whole tables, by name, in any database: sign-in sessions, OAuth tokens, one-time codes, approval links.
+const PRIVATE_TABLE_RE = /(^|_)(sessions?|oauth_tokens?|otp_requests?|approval_tokens?)$/i;
+// Login history (who signed in when) stays askable; the session id, IP and browser columns in it are private.
+// `alumni_class_session` is a session held in a classroom, not a sign-in.
+const TABLE_RE_EXCEPT = new Set(['user_sessions', 'gateway_sessions', 'alumni_class_session']);
+// Whole tables, per database. '*' applies to every database.
 const PRIVATE_TABLES = {
-  alumni_connect: new Set([
-    'alumni_chat_message', 'alumni_team_message', 'alumni_team_read', 'alumni_presence',
-    'alumni_connect_session', 'alumni_audit_log', 'alumni_admin_user', 'alumni_connect_migration',
-  ]),
+  // Alumni Connect's own workings: people's messages to each other, who is online, audit trail, admin list.
+  alumni_connect: ['alumni_chat_message', 'alumni_team_message', 'alumni_team_read', 'alumni_presence',
+    'alumni_connect_session', 'alumni_audit_log', 'alumni_admin_user', 'alumni_connect_migration'],
+  akanksha_production: ['admin'],          // the alumni app's logins, with readable passwords
+  akanksha: ['admin'],
+  AFDW: ['ai_chat_history', 'consultant_persons'], // staff chats with the old Tether assistant; an old copy of consultants' personal details
+  IT_helpdesk: ['itdesk_wa_messages'],     // WhatsApp messages
+  IT_helpdesk_dev: ['itdesk_wa_messages'],
+  consultant_mgmt: ['consultant_bank_accounts'],
+  consultant_mgmt_test: ['consultant_bank_accounts'],
+  events_app: ['GoogleCalendarConnection'],
 };
+
+// Columns, by name, in any database: secrets, bank and government identity numbers, phone numbers, network
+// traces. Tested against the lower-cased column name, so `refreshToken`, `PAN No.` and `Adhar no` match too.
+const PRIVATE_COLUMN_RE = new RegExp([
+  'pass(word|wd)', 'pwd', '(^|_)otp(_|$)', 'token', 'secret', 'api_?key', 'session_id',
+  'ifsc', 'aad?har', 'adhar', 'passport', '(^|[_ ])pan($|[_ .])', 'account[_ ]?n(o|umber)',
+  '(^|_)(phone|mobile)(_no|_number|_normalized)?$', '^whatsapp$', 'contact_(no|number|phone)',
+  'personal_email', '(^|_)ip(_|$)', 'user_agent',
+].join('|'));
+// Names the pattern would catch that are not private: "<database>.<column>", or "*.<column>".
+const COLUMN_RE_EXCEPT = new Set([
+  'Budget.account_number',   // a ledger account code, not a bank account
+  '*.asset_phone',           // "owns a phone" in the alumni income survey
+  'alumni_connect.session_id', // the id of a classroom session
+  'alumni_connect.class_session_id',
+]);
+// More private columns, per database, that only make sense by name there: home addresses, personal emails.
+// Also fields that repeat a closed number inside another value: a consultant's invoice number is built from
+// their PAN (402 of 404 invoices on 3 Dec 2026), the invoice form repeats it, and a GST number contains it.
+const PRIVATE_COLUMNS = {
+  Netsuite: ['Email', 'Address'],
+  akanksha_production: ['email_id', 'contact_details', 'email', 'address'],
+  akanksha: ['email_id', 'contact_details', 'email', 'address'],
+  alumni_connect: ['email', 'poc_email'],
+  consultant_mgmt: ['email', 'address', 'invoice_no', 'form_data', 'gst_number', 'approval_audit'],
+  consultant_mgmt_test: ['email', 'address', 'invoice_no', 'form_data', 'gst_number', 'approval_audit'],
+  AFDW: ['address'],
+  Finance: ['address'],
+  dr_workspace: ['bday'],
+  pazy: ['raw_json', 'gstin'],        // the payment system's raw records, which repeat vendors' PAN and bank details
+};
+
+// ---- Grouped figures only: what one consultant is paid (user decision, 3 Dec 2026). ----
+// Totals and averages across consultants stay askable ("invoiced per month", "average day rate by cost centre");
+// one consultant's invoice amount, amount payable or rate does not, for any role. run_sql enforces it on the
+// query text (sql module, enforceGroupedOnly): a `columns` name may appear only inside SUM/AVG/MIN/MAX/COUNT,
+// and a query that names one may not also name anything in `people`, nor use a row id other than to join two
+// tables. This is a check on how the query is written, not proof about its result: a group that happens to hold
+// one consultant still shows that person's figure, which is why RULES.md also says "fewer than 5".
+const CONSULTANT_PAY = {
+  columns: ['total_amount', 'amount_payable', 'rate_amount'],
+  people: ['full_name', 'employee_code', 'consultant_persons', 'account_holder_name', 'netsuite_vendor_id',
+    'invoice_number_prefix', 'reporting_manager_code', 'created_by', 'updated_by', 'role_description'],
+  ids: ['id', 'engagement_id', 'invoice_id', 'report_id', 'submission_id', 'active_submission_key'],
+  what: "an individual consultant's pay",
+};
+const GROUPED_ONLY = { consultant_mgmt: CONSULTANT_PAY, consultant_mgmt_test: CONSULTANT_PAY };
+export const groupedOnly = (database) => GROUPED_ONLY[database] || null;
+
+export function privateTables(database, allTableNames) {
+  const named = new Set((PRIVATE_TABLES[database] || []).map((t) => t.toLowerCase()));
+  return new Set(allTableNames.filter((t) => named.has(t.toLowerCase()) || (PRIVATE_TABLE_RE.test(t) && !TABLE_RE_EXCEPT.has(t.toLowerCase()))));
+}
+
+export function isPrivateColumn(database, column) {
+  const name = String(column).toLowerCase();
+  if ((PRIVATE_COLUMNS[database] || []).some((c) => c.toLowerCase() === name)) return true;
+  if (COLUMN_RE_EXCEPT.has(`${database}.${name}`) || COLUMN_RE_EXCEPT.has(`*.${name}`)) return false;
+  return PRIVATE_COLUMN_RE.test(name);
+}
+
+// Private columns of one database as "table.column" in lower case. A name that is private in one table is
+// private in every table of that database, because run_sql refuses by the name alone.
+async function privateColumnKeys(database) {
+  const out = new Set();
+  let schema;
+  try { schema = await loadSchema(database); } catch { return out; }
+  const names = new Set();
+  for (const t of schema.tables) for (const c of t.columns) if (isPrivateColumn(database, c.name)) names.add(c.name.toLowerCase());
+  for (const t of schema.tables) for (const c of t.columns) if (names.has(c.name.toLowerCase())) out.add(`${t.name}.${c.name}`.toLowerCase());
+  return out;
+}
 
 // Tables the model may use for this user in this database: scope ∩ role visibility, minus private tables. null = all.
 export async function allowedTableSet(user, database, allTableNames) {
   const scope = await scopeFor(database);
   const role = await visibleTableSet(user, database, allTableNames);
-  const priv = PRIVATE_TABLES[database];
-  if (!scope && !role && !priv) return null;
+  const priv = privateTables(database, allTableNames);
+  if (!scope && !role && !priv.size) return null;
   let base = scope ? allTableNames.filter((t) => scope.has(t)) : allTableNames;
   if (role) base = base.filter((t) => role.has(t));
-  if (priv) base = base.filter((t) => !priv.has(t));
+  if (priv.size) base = base.filter((t) => !priv.has(t));
   return new Set(base);
 }
 
-// Columns hidden from this user's role in one database, as a Set of "table.column" in lower case.
+// Columns hidden from this user in one database, as a Set of "table.column" in lower case: the private columns
+// above (everyone, admins included) plus the ones the role's own rules hide.
 export async function hiddenColumns(user, database) {
-  if (isAdmin(user)) return new Set();
+  const out = await privateColumnKeys(database);
+  if (isAdmin(user)) return out;
   const rules = (await allRules()).filter((r) => r.role === user.role && r.database_name === database && columnRule(r) && r.effect === 'deny');
-  return new Set(rules.map((r) => `${r.table_name}.${r.column_name}`.toLowerCase()));
+  for (const r of rules) out.add(`${r.table_name}.${r.column_name}`.toLowerCase());
+  return out;
 }
 
 // ---- Linked databases: the one case where a query may read a second database. ----

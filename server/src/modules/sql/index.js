@@ -3,7 +3,8 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, privateTables, groupedOnly } from '../../access.js';
+import { listDatabases, appDatabase } from '../../db.js';
 import { tableNotes } from '../memory/index.js';
 
 const TABLE_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?/gi;
@@ -15,22 +16,82 @@ const tablesIn = (sql) => [...new Set([...String(sql).matchAll(TABLE_RE)].map((m
 // What a query may touch: tables of the selected database, plus `other.table` references to a database linked to
 // it (access.js, linkedDatabases). In each of them the role's table and column rules and the admin's table scope
 // apply; a restricted role gets plain SELECTs only.
+const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ID = 'A-Za-z0-9_$';
+// `SELECT *`, `, *` or `t.*`: every column of a table, as opposed to COUNT(*) or a multiplication.
+const STAR_RE = /(\bSELECT\s+(?:DISTINCT\s+)?|,\s*|\.\s*)\*/i;
+const SYSTEM_DBS = ['information_schema', 'performance_schema', 'mysql', 'sys'];
+
+// Figures that may be given for groups but not for one person (access.js, groupedOnly). See the note there on
+// what this does and does not guarantee.
+const AGG_RE = /\b(SUM|AVG|MIN|MAX|COUNT|STD|STDDEV|STDDEV_POP|STDDEV_SAMP|VARIANCE|VAR_POP|VAR_SAMP)\s*$/i;
+function insideAggregate(sql, at) {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    const ch = sql[i];
+    if (ch === ')') depth++;
+    else if (ch === '(') {
+      if (depth > 0) depth--;
+      else if (AGG_RE.test(sql.slice(0, i))) return true; // an enclosing bracket that belongs to an aggregate
+    }
+  }
+  return false;
+}
+function enforceGroupedOnly(rule, sql) {
+  const word = (w) => new RegExp(`(?<![${ID}])${esc(w)}(?![${ID}])`, 'gi');
+  const hits = rule.columns.flatMap((c) => [...sql.matchAll(word(c))].map((m) => ({ c, at: m.index })));
+  if (!hits.length) return;
+  const refuse = (why) => { throw new Error(`Prism gives ${rule.what} only as totals or averages across a group, never for one person. ${why} If the question is about one person's amount, do not try another way: tell the person Prism does not give this out.`); };
+  for (const h of hits) if (!insideAggregate(sql, h.at)) refuse(`Use ${h.c} only inside SUM, AVG, MIN, MAX or COUNT (to filter on it, use a CASE inside the aggregate or HAVING).`);
+  // Counting how many people or rows a group holds gives nothing away, and the "fewer than 5" rule needs it.
+  const counted = sql.replace(new RegExp(`\\bCOUNT\\s*\\(\\s*DISTINCT\\s+[${ID}.\`]+\\s*\\)`, 'gi'), ' ');
+  for (const p of rule.people) if (word(p).test(counted)) refuse(`A query that reads these amounts cannot also use ${p}.`);
+  // A row id may join two tables (a.engagement_id = b.id) but not pick out or list single rows.
+  const joinsRemoved = counted.replace(new RegExp(`\`?[${ID}]+\`?\\s*\\.\\s*\`?[${ID}]+\`?\\s*=\\s*\`?[${ID}]+\`?\\s*\\.\\s*\`?[${ID}]+\`?`, 'g'), ' ');
+  for (const k of rule.ids) if (word(k).test(joinsRemoved)) refuse(`A query that reads these amounts can use ${k} only to join two tables (a.${k} = b.id), not to select, filter or group.`);
+}
+
 async function enforceVisibility(ctx, sql) {
+  sql = String(sql);
   const linked = await linkedDatabases(ctx.user, ctx.database);
   const usable = new Map([ctx.database, ...linked].map((d) => [d.toLowerCase(), d]));
   const qualified = new Map(); // database -> table names written as database.table
-  for (const m of String(sql).matchAll(QUALIFIED_RE)) {
+  for (const m of sql.matchAll(QUALIFIED_RE)) {
     const db = usable.get(m[1].toLowerCase());
     if (!db) throw new Error(`Only tables in ${[ctx.database, ...linked].join(' and ')} can be queried`);
     qualified.set(db, [...(qualified.get(db) || []), m[2]]);
   }
-  const touched = new Set([ctx.database, ...qualified.keys()]);
-  for (const db of touched) {
-    for (const key of await hiddenColumns(ctx.user, db)) {
+  // The check above reads names after FROM and JOIN only. A second table after a comma (FROM a, other.b) or a
+  // TABLE statement would slip past it, so any other database's name written as a prefix is refused outright.
+  let others = [...SYSTEM_DBS, appDatabase()].filter(Boolean);
+  try { others = others.concat((await listDatabases()).databases.map((d) => d.name)); } catch { /* keep the fixed names */ }
+  for (const name of others) {
+    if (usable.has(name.toLowerCase())) continue;
+    if (new RegExp(`(?<![${ID}.\`])\`?${esc(name)}\`?\\s*\\.\\s*\`?[${ID}]`).test(sql)) throw new Error(`Only tables in ${[ctx.database, ...linked].join(' and ')} can be queried`);
+  }
+  if (!/^\s*SHOW\b/i.test(sql) && /\bTABLE\s+`?[A-Za-z_]/i.test(sql)) throw new Error('Write the query as SELECT ... FROM <table>');
+  const star = STAR_RE.test(sql);
+  for (const db of usable.values()) {
+    const hidden = await hiddenColumns(ctx.user, db);
+    for (const key of hidden) {
       const col = key.split('.')[1];
-      if (new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(sql)) throw new Error(`Column ${col} is not available to your role`);
+      if (new RegExp(`(?<![${ID}])${esc(col)}(?![${ID}])`, 'i').test(sql)) throw new Error(`Column ${col} holds private information and cannot be queried. Do not look for it elsewhere; tell the person Prism does not give this out.`);
+    }
+    const grouped = groupedOnly(db);
+    if (grouped) enforceGroupedOnly(grouped, sql);
+    // SELECT * would return the hidden columns without naming them.
+    if (star) {
+      for (const t of new Set([...hidden].map((k) => k.split('.')[0]))) {
+        if (new RegExp(`(?<![${ID}])${esc(t)}(?![${ID}])`, 'i').test(sql)) throw new Error(`SELECT * is not available on ${t}: name the columns you need from the schema`);
+      }
+    }
+    // Private tables are matched after a comma too, not only after FROM and JOIN.
+    const schema = await loadSchema(db);
+    for (const t of privateTables(db, schema.tables.map((x) => x.name))) {
+      if (new RegExp(`(?:\\bFROM\\b|\\bJOIN\\b|,)\\s*\\(?\\s*(?:\`?[${ID}]+\`?\\s*\\.\\s*)?\`?${esc(t)}\`?(?![${ID}])`, 'i').test(sql)) throw new Error(`Table ${t} holds private information and cannot be queried. Tell the person Prism does not give this out.`);
     }
   }
+  const touched = new Set([ctx.database, ...qualified.keys()]);
   if ((await isRestricted(ctx.user)) && (/\b(information_schema|performance_schema|mysql|sys)\b/i.test(sql) || /^\s*(SHOW|DESCRIBE|DESC|EXPLAIN)\b/i.test(sql))) {
     throw new Error('Schema browsing is not available for your role; use the tables listed');
   }
@@ -131,7 +192,7 @@ export async function guardedQuery(ctx, sql, { maxRows = 20, timeoutMs = 8000, l
   return result;
 }
 
-export { tablesIn };
+export { tablesIn, enforceVisibility };
 
 export default {
   name: 'sql',
