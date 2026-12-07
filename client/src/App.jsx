@@ -13,6 +13,7 @@ import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
 import ClarifyDialog from './modules/clarify.jsx'
 import BoardPage from './modules/boards.jsx'
+import VoiceButton from './modules/voice.jsx'
 import './App.css'
 
 const STORAGE_KEY = 'akanksha_ai_conversations'
@@ -554,11 +555,17 @@ function ChatApp({ user, tetherUrl, onLogout }) {
               {creditsOver
                 ? <span className="hint credits-over">Your credits are over. {credits.monthlyRefill ? 'They refill on the 1st of next month, or ask an admin to add more.' : 'Please ask an admin to add more credits to keep using Prism.'}</span>
                 : <span className="hint">Enter to send · Shift+Enter for a new line</span>}
-              {streaming ? (
-                <button className="send stop" onClick={stop} title="Stop">■</button>
-              ) : (
-                <button className="send" onClick={() => send()} disabled={!input.trim() || creditsOver} title="Send">↑</button>
-              )}
+              <div className="composer-actions">
+                <VoiceButton
+                  disabled={streaming || creditsOver}
+                  onText={(text) => { setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ` : '') + text); textareaRef.current?.focus() }}
+                />
+                {streaming ? (
+                  <button className="send stop" onClick={stop} title="Stop">■</button>
+                ) : (
+                  <button className="send" onClick={() => send()} disabled={!input.trim() || creditsOver} title="Send">↑</button>
+                )}
+              </div>
             </div>
           </div>
           <p className="composer-note">Prism is AI-powered and can make mistakes. Cross-check its answers before you rely on them. Your prompts may be used by the Akanksha IT Team for LLM inferencing.</p>

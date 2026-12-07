@@ -21,6 +21,7 @@ npm run dev
   - `GET|POST|DELETE /api/modules/glossary` – metric definitions per database
   - `POST /api/modules/learned/feedback` – thumbs up/down on an answer; up stores the question and SQL as an example
   - `GET /api/modules/learned?db=` and `/preview?db=&q=` – stored examples and what Claude would be shown for a question
+  - `GET /api/modules/voice/me`, `POST /api/modules/voice/transcribe` – ask by voice: the recording goes to ElevenLabs and comes back as text for the chat box
   - `POST /api/chat` – streams a Claude reply as Server-Sent Events; body carries `database` and Claude can call a read-only `run_sql` tool against it
 
 ## Sign-in and roles
@@ -48,6 +49,7 @@ All secrets live in the root `.env` (git-ignored). The server loads it with `dot
 | `CLIENT_URL` | Allowed CORS origin |
 | `AUTH_MODE` `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET` `GOOGLE_CALLBACK_URL` `AUTH_ALLOWED_DOMAIN` `SUPER_ADMIN_EMAILS` | Sign-in configuration (see above) |
 | `JWT_SECRET` | Signs session cookies |
+| `ELEVENLABS_API_KEY` | Optional. ElevenLabs Speech-to-Text for asking by voice; without it the microphone is not shown |
 
 Copy `.env.example` to `.env` on a fresh machine and fill in the values.
 

@@ -289,7 +289,7 @@ export default function AdminPage({ user, databases }) {
 
         {tab === 'questions' && user.isSuperAdmin && <QuestionsPanel />}
 
-        {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Alerts']} title="Settings" />}
+        {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Voice', 'Alerts']} title="Settings" />}
       </div>
     </div>
   )

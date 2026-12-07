@@ -94,6 +94,10 @@ const EDITABLE = [
   // Answers
   { key: 'answers.cache_hours', group: 'Answers', label: 'Reuse an identical answer for (hours)', kind: 'number', def: 24, min: 0, max: 168, help: 'If the same person asks the exact same question on the same database within this window, the earlier answer is shown again at no cost. 0 turns it off.' },
   { key: 'charts.enabled', group: 'Answers', label: 'Charts in answers', kind: 'boolean', def: 0, help: 'Draw a chart under an answer when a query result has a label column and numbers. Costs no tokens.' },
+  // Voice (voice module; the option values are keys of ROLES and LANGUAGES there, keep them in step)
+  { key: 'voice.roles', group: 'Voice', label: 'Who can ask by voice', kind: 'select', options: ['admin', 'admin, analyst', 'everyone'], def: 'admin', help: 'A microphone in the chat box. The recording is sent to ElevenLabs, a company outside Akanksha, and comes back as text the person checks before sending. Needs ELEVENLABS_API_KEY in the server\'s .env. It uses the ElevenLabs account\'s credits, not the Prism credit above.' },
+  { key: 'voice.language', group: 'Voice', label: 'Language people speak in', kind: 'select', options: ['English', 'Hindi', 'Marathi', 'Detect'], def: 'English', help: 'Detect lets ElevenLabs work the language out from each recording.' },
+  { key: 'voice.max_seconds', group: 'Voice', label: 'Longest recording (seconds)', kind: 'number', def: 60, min: 10, max: 300, help: 'Recording stops by itself after this.' },
   // Alerts
   { key: 'alerts.daily_cost_usd', group: 'Alerts', label: 'Daily spend alert (USD)', kind: 'number', def: 5, min: 0, max: 1000, help: 'The Admin page shows a warning when today\'s spend passes this. 0 turns it off.' },
   { key: 'alerts.failed_queries', group: 'Alerts', label: 'Failed queries per day alert', kind: 'number', def: 10, min: 0, max: 1000 },
@@ -102,7 +106,7 @@ const EDITABLE = [
   { key: 'learned.auto_approve', group: 'Learning', label: 'Thumbs up approves at once', kind: 'boolean', def: 1, help: 'On: a thumbs up makes the question and SQL usable as an example immediately. Off: it waits in the approval queue below.' },
   { key: 'learned.max_examples', group: 'Learning', label: 'Examples per question', kind: 'number', def: 3, min: 0, max: 10, help: 'How many confirmed past questions Claude is shown for a similar new question.' },
 ];
-const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Learning', 'Alerts'];
+const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Learning', 'Alerts'];
 
 function normalise(def, raw) {
   if (def.kind === 'boolean') return raw === true || raw === 1 || raw === '1' || raw === 'true' ? '1' : '0';
