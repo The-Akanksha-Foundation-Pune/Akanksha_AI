@@ -208,6 +208,7 @@
 .voice-meter i.on { opacity: 1; }
 .voice-warn { color: var(--danger); font-weight: 600; white-space: nowrap; }
 .voice-time { white-space: nowrap; }
+.voice-retry { white-space: nowrap; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
 @media (max-width: 600px) { .voice-hint { display: none; } }
 

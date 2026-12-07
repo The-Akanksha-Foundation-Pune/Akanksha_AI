@@ -1,8 +1,9 @@
 // Voice module: ask by voice (user request, 7 Dec 2026; admins only to start, at the user's word).
 //
 // The browser records a question and posts the audio here; ElevenLabs Speech-to-Text (Scribe v2) turns it into
-// text, which goes back into the chat box for the person to read and send themselves. Nothing here talks to
-// Claude, nothing is stored, and the person's Prism credit is not charged: ElevenLabs bills its own credits.
+// text, which the browser sends as the question at once (voice.auto_send, default on, user request 7 Dec 2026)
+// or leaves in the chat box to check. This module never talks to Claude and stores nothing; ElevenLabs bills its
+// own credits, not the person's Prism credit (the question it sends is charged like a typed one).
 //
 // The audio leaves Akanksha: it is sent to ElevenLabs. The microphone button says so, and so does the setting.
 //
@@ -53,12 +54,51 @@ function refusal(status, body) {
   return 'Could not turn the recording into text. Try again, or type your question.';
 }
 
+// ElevenLabs' own words for a refusal, short, for the person to pass on: "ElevenLabs 422: <message>".
+function reasonOf(status, body) {
+  const d = body?.detail;
+  const text = Array.isArray(d) ? d.map((x) => x?.msg).filter(Boolean).join('; ') : String(d?.message || (typeof d === 'string' ? d : '') || body?.message || '');
+  const said = text.replace(/\s+/g, ' ').trim().slice(0, 160);
+  return `ElevenLabs ${status}${said ? `: ${said}` : ''}`;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// One call to Scribe. A connection that fails, a 5xx or a 429 is tried once more after a short wait, so a passing
+// fault does not reach the person; a timeout is not, since the second try would likely take as long.
+async function scribe(buildForm) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch(STT_URL, {
+        method: 'POST',
+        headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY },
+        body: buildForm(),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (attempt === 1 && (r.status >= 500 || r.status === 429)) {
+        console.warn(`[voice] ElevenLabs ${r.status}, trying once more`);
+        await r.arrayBuffer().catch(() => {});
+        await sleep(800);
+        continue;
+      }
+      return r;
+    } catch (err) {
+      const timedOut = err.name === 'TimeoutError' || err.name === 'AbortError';
+      if (attempt > 1 || timedOut) throw err;
+      console.warn('[voice] could not reach ElevenLabs, trying once more:', err.cause?.code || err.message);
+      await sleep(800);
+    }
+  }
+}
+
 const router = Router();
 
 router.get('/me', async (req, res) => {
   try {
     const ok = await available(req.user);
-    res.json(ok ? { available: true, maxSeconds: await maxSeconds(), stopAfterSilence: await stopAfterSilence() } : { available: false });
+    res.json(ok
+      ? { available: true, maxSeconds: await maxSeconds(), stopAfterSilence: await stopAfterSilence(), autoSend: (await getSetting('voice.auto_send', '1')) !== '0' }
+      : { available: false });
   } catch (err) {
     console.error('[voice] me', err.message);
     res.json({ available: false });
@@ -72,27 +112,27 @@ router.post('/transcribe', express.raw({ type: () => true, limit: MAX_BYTES }), 
     if (!Buffer.isBuffer(req.body) || req.body.length < 1000) return res.status(400).json({ error: 'That recording was too short. Try again.' });
 
     const type = String(req.headers['content-type'] || 'audio/webm').split(';')[0].trim();
-    const form = new FormData();
-    form.append('file', new Blob([req.body], { type }), `question.${extensionOf(type)}`);
-    form.append('model_id', 'scribe_v2');
-    form.append('tag_audio_events', 'false');
-    form.append('no_verbatim', 'true');
-    form.append('timestamps_granularity', 'none');
-    for (const term of KEYTERMS) form.append('keyterms', term);
     const language = LANGUAGES[await getSetting('voice.language', 'English')];
-    if (language) form.append('language_code', language);
+    const audio = new Blob([req.body], { type });
+    // A new form for each try: a body is read once.
+    const buildForm = () => {
+      const form = new FormData();
+      form.append('file', audio, `question.${extensionOf(type)}`);
+      form.append('model_id', 'scribe_v2');
+      form.append('tag_audio_events', 'false');
+      form.append('no_verbatim', 'true');
+      form.append('timestamps_granularity', 'none');
+      for (const term of KEYTERMS) form.append('keyterms', term);
+      if (language) form.append('language_code', language);
+      return form;
+    };
 
     const started = Date.now();
-    const r = await fetch(STT_URL, {
-      method: 'POST',
-      headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY },
-      body: form,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const r = await scribe(buildForm);
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
-      console.warn(`[voice] ElevenLabs ${r.status} for user ${req.user.id}:`, JSON.stringify(body?.detail || body).slice(0, 300));
-      return res.status(502).json({ error: refusal(r.status, body) });
+      console.warn(`[voice] ElevenLabs ${r.status} for user ${req.user.id}, ${req.body.length} bytes ${type}:`, JSON.stringify(body?.detail || body).slice(0, 300));
+      return res.status(502).json({ error: refusal(r.status, body), reason: reasonOf(r.status, body) });
     }
     const text = String(body.text || '').replace(/\s+/g, ' ').trim();
     console.log(`[voice] user ${req.user.id}: ${req.body.length} bytes ${type}, ${text.length} chars, ${Date.now() - started} ms` +
@@ -100,14 +140,18 @@ router.post('/transcribe', express.raw({ type: () => true, limit: MAX_BYTES }), 
     res.json({ text });
   } catch (err) {
     const timedOut = err.name === 'TimeoutError' || err.name === 'AbortError';
-    console.error('[voice] transcribe', err.message);
-    res.status(502).json({ error: timedOut ? 'ElevenLabs took too long. Try a shorter question, or type it.' : 'Could not turn the recording into text. Try again, or type your question.' });
+    console.error('[voice] transcribe', err.message, err.cause?.code || '');
+    res.status(502).json(timedOut
+      ? { error: 'ElevenLabs took too long. Try a shorter question, or type it.', reason: `no answer from ElevenLabs in ${TIMEOUT_MS / 1000} s` }
+      : { error: 'Could not reach ElevenLabs. Send it again, or type your question.', reason: String(err.cause?.code || err.message).slice(0, 160) });
   }
 });
 
-// A recording over MAX_BYTES is refused by express.raw before the handler; answer it in the same shape.
+// express.raw refuses a recording over MAX_BYTES, or one whose upload broke off, before the handler runs; answer
+// those in the same shape, so the browser shows a sentence and not the default error page.
 router.use((err, req, res, next) => {
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'That recording is too long. Try a shorter question.' });
+  if (err?.type === 'request.aborted' || err?.type === 'request.size.invalid') return res.status(400).json({ error: 'The recording did not arrive whole. Send it again.', reason: err.type });
   next(err);
 });
 

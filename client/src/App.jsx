@@ -558,7 +558,12 @@ function ChatApp({ user, tetherUrl, onLogout }) {
               <div className="composer-actions">
                 <VoiceButton
                   disabled={streaming || creditsOver}
-                  onText={(text) => { setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ` : '') + text); textareaRef.current?.focus() }}
+                  onText={(text, autoSend) => {
+                    // Words already typed in the box go first. Sent at once unless the setting is off or an answer is still coming.
+                    const question = (input.trim() ? `${input.trimEnd()} ` : '') + text
+                    if (autoSend && !streaming && !creditsOver) send(question)
+                    else { setInput(question); textareaRef.current?.focus() }
+                  }}
                 />
                 {streaming ? (
                   <button className="send stop" onClick={stop} title="Stop">■</button>

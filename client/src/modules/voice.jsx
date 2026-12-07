@@ -1,6 +1,7 @@
 // Ask by voice (user request, 7 Dec 2026): a microphone beside Send. Click to record, click again to stop; the
-// recording goes to the voice module, which has ElevenLabs write it down, and the text lands in the chat box
-// for the person to check and send. Esc while recording throws the recording away. Shown only when
+// recording goes to the voice module, which has ElevenLabs write it down, and the text is asked as the question
+// at once (user request the same day; voice.auto_send = 0 leaves it in the chat box to check instead). The
+// choice is passed to onText, and App.jsx sends. Esc while recording throws the recording away. Shown only when
 // /api/modules/voice/me says so (key set on the server, role allowed in Admin > Settings > Voice).
 //
 // A level meter shows whether the microphone is hearing anything. A recording that stayed silent (a muted or
@@ -8,9 +9,13 @@
 // told which microphone the browser used and where to pick another.
 //
 // Auto-stop (user request, 7 Dec 2026): once the person has spoken, a pause of voice.stop_after_silence
-// seconds (default 2, 0 = off) ends the recording and sends it, as if they had clicked stop. "Speaking" is
-// loudness above the room's own noise, so a fan or a busy office does not keep it recording.
+// seconds (default 2, 0 = off) ends the recording and sends it, as if they had clicked stop. The decision is in
+// voicePause.js, apart from the component so recorded readings can be replayed through it.
+//
+// When a recording fails on the way (Prism's server restarting, ElevenLabs refusing or not answering) the
+// message says which, with ElevenLabs' own reason, and "Send again" re-sends the same recording.
 import { useEffect, useRef, useState } from 'react'
+import { pauseDetector } from './voicePause.js'
 
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
 const PRIVACY = 'Your recording is sent to ElevenLabs, a company outside Akanksha, to turn it into text.'
@@ -20,9 +25,6 @@ const PRIVACY = 'Your recording is sent to ElevenLabs, a company outside Akanksh
 const SILENT = 0.003
 const QUIET = 0.012
 const METER = [0.08, 0.2, 0.4, 0.65]
-const SPEECH_MIN = 0.012 // speech is at least this loud, and at least SPEECH_FACTOR times the room's noise
-const SPEECH_FACTOR = 3
-const MIN_SPEECH_MS = 300 // a cough or a click is not enough to arm auto-stop
 const CHOOSE = 'Pick another in the browser\'s site settings (icon left of the address bar) or your computer\'s sound settings.'
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -43,7 +45,12 @@ export default function VoiceButton({ disabled, onText }) {
   const [error, setError] = useState('')
   const [level, setLevel] = useState(0)
   const [heard, setHeard] = useState(false)
+  const [retry, setRetry] = useState(null) // { blob, entry } of a recording that failed on the way
   const rec = useRef(null)
+  // The recording ends in a callback made when it started, so the newest onText (and the app state it reads,
+  // such as words already typed in the box) is kept here.
+  const onTextRef = useRef(onText)
+  useEffect(() => { onTextRef.current = onText })
 
   useEffect(() => {
     let live = true
@@ -63,9 +70,9 @@ export default function VoiceButton({ disabled, onText }) {
 
   useEffect(() => {
     if (!error) return
-    const t = setTimeout(() => setError(''), 8000)
+    const t = setTimeout(() => { setError(''); setRetry(null) }, retry ? 60000 : 8000)
     return () => clearTimeout(t)
-  }, [error])
+  }, [error, retry])
 
   const finish = (cancel) => {
     const r = rec.current
@@ -90,25 +97,38 @@ export default function VoiceButton({ disabled, onText }) {
   if (!info?.available || typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null
 
   const upload = async (blob, entry) => {
+    setError('')
+    setRetry(null)
+    setState('working')
+    let message = ''
+    let again = false
     try {
       const r = await fetch('/api/modules/voice/transcribe', { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error || 'Could not turn the recording into text. Try again, or type your question.')
-      if (!j.text) {
-        throw new Error(entry.peak !== null && entry.peak < QUIET
+      const j = await r.json().catch(() => null)
+      if (!r.ok) {
+        // No JSON at all means the answer did not come from the voice module: Prism's server is down or restarting.
+        again = !j?.error || r.status >= 500 || r.status === 429
+        message = j?.error
+          ? (j.reason ? `${j.error} (${j.reason})` : j.error)
+          : `Prism's server did not answer (HTTP ${r.status}). It may be restarting.`
+      } else if (!j?.text) {
+        message = entry.peak !== null && entry.peak < QUIET
           ? `Your microphone is very quiet ("${entry.device}"). Speak closer to it or turn up its input level, then try again.`
-          : 'ElevenLabs heard sound but no words in it. Try again, speaking clearly.')
+          : 'ElevenLabs heard sound but no words in it. Try again, speaking clearly.'
+      } else {
+        onTextRef.current(j.text, info.autoSend !== false)
       }
-      onText(j.text)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setState('idle')
+    } catch {
+      again = true
+      message = 'Prism\'s server could not be reached. Check the connection.'
     }
+    if (message) { setError(message); if (again) setRetry({ blob, entry }) }
+    setState('idle')
   }
 
   const start = async () => {
     setError('')
+    setRetry(null)
     let stream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
@@ -134,8 +154,8 @@ export default function VoiceButton({ disabled, onText }) {
       analyser = null
     }
     const samples = analyser ? new Float32Array(analyser.fftSize) : null
-    const stopAfter = analyser ? Number(info.stopAfterSilence) || 0 : 0
-    const entry = { recorder, stream, audio, timer: null, cancelled: false, peak: analyser ? 0 : null, device, smooth: 0, floor: Infinity, spokenMs: 0, lastSpeech: 0 }
+    const stopAfter = analyser ? Number(info.stopAfterSilence ?? 2) || 0 : 0
+    const entry = { recorder, stream, audio, timer: null, cancelled: false, peak: analyser ? 0 : null, device }
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
     recorder.onstop = () => {
       if (entry.cancelled) return
@@ -149,7 +169,7 @@ export default function VoiceButton({ disabled, onText }) {
       upload(blob, entry)
     }
     const startedAt = Date.now()
-    let lastTick = startedAt
+    const paused = pauseDetector({ stopAfterMs: stopAfter * 1000, startedAt })
     entry.timer = setInterval(() => {
       const now = Date.now()
       const s = Math.floor((now - startedAt) / 1000)
@@ -162,14 +182,8 @@ export default function VoiceButton({ disabled, onText }) {
         entry.peak = Math.max(entry.peak, rms)
         setLevel(rms)
         if (rms >= SILENT) setHeard(true)
-        // Smoothed loudness against the quietest the room has been since the first 300 ms.
-        entry.smooth = entry.smooth * 0.6 + rms * 0.4
-        if (now - startedAt > 300) entry.floor = Math.min(entry.floor, entry.smooth)
-        const speech = Math.max(SPEECH_MIN, (Number.isFinite(entry.floor) ? entry.floor : 0) * SPEECH_FACTOR)
-        if (entry.smooth >= speech) { entry.spokenMs += now - lastTick; entry.lastSpeech = now }
-        if (stopAfter > 0 && entry.spokenMs >= MIN_SPEECH_MS && now - entry.lastSpeech >= stopAfter * 1000) { finish(false); return }
+        if (paused(rms, now)) { finish(false); return }
       }
-      lastTick = now
       if (s >= info.maxSeconds) finish(false)
     }, 100)
     rec.current = entry
@@ -192,11 +206,16 @@ export default function VoiceButton({ disabled, onText }) {
           <span className="voice-time">Listening {clock(secs)}</span>
           {!heard && secs >= 2
             ? <span className="voice-warn">· no sound yet</span>
-            : <span className="voice-hint"> · {info.stopAfterSilence > 0 ? 'pause to finish' : 'Esc to cancel'}</span>}
+            : <span className="voice-hint"> · {Number(info.stopAfterSilence ?? 2) > 0 ? 'pause to finish' : 'Esc to cancel'}</span>}
         </span>
       )}
       {working && <span className="voice-status" aria-live="polite">Writing it down…</span>}
-      {!recording && !working && error && <span className="voice-status error" role="alert">{error}</span>}
+      {!recording && !working && error && (
+        <span className="voice-status error" role="alert">
+          <span>{error}</span>
+          {retry && <button type="button" className="link-btn voice-retry" onClick={() => upload(retry.blob, retry.entry)}>Send again</button>}
+        </span>
+      )}
       <button
         type="button"
         className={`mic${recording ? ' on' : ''}`}
