@@ -97,6 +97,7 @@ const EDITABLE = [
   // Voice (voice module; the option values are keys of ROLES and LANGUAGES there, keep them in step)
   { key: 'voice.roles', group: 'Voice', label: 'Who can ask by voice', kind: 'select', options: ['admin', 'admin, analyst', 'everyone'], def: 'admin', help: 'A microphone in the chat box. The recording is sent to ElevenLabs, a company outside Akanksha, and comes back as text the person checks before sending. Needs ELEVENLABS_API_KEY in the server\'s .env. It uses the ElevenLabs account\'s credits, not the Prism credit above.' },
   { key: 'voice.language', group: 'Voice', label: 'Language people speak in', kind: 'select', options: ['English', 'Hindi', 'Marathi', 'Detect'], def: 'English', help: 'Detect lets ElevenLabs work the language out from each recording.' },
+  { key: 'voice.stop_after_silence', group: 'Voice', label: 'Stop after a pause of (seconds)', kind: 'number', def: 2, min: 0, max: 10, help: 'Once the person has spoken, this much quiet ends the recording and sends it. 0 = recording stops only when they click.' },
   { key: 'voice.max_seconds', group: 'Voice', label: 'Longest recording (seconds)', kind: 'number', def: 60, min: 10, max: 300, help: 'Recording stops by itself after this.' },
   // Alerts
   { key: 'alerts.daily_cost_usd', group: 'Alerts', label: 'Daily spend alert (USD)', kind: 'number', def: 5, min: 0, max: 1000, help: 'The Admin page shows a warning when today\'s spend passes this. 0 turns it off.' },

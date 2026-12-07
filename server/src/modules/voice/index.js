@@ -36,6 +36,12 @@ async function maxSeconds() {
   return Number.isFinite(n) ? Math.min(300, Math.max(10, n)) : 60;
 }
 
+// Seconds of quiet after speech that end a recording in the browser (voice.jsx); 0 = only the stop button.
+async function stopAfterSilence() {
+  const n = Number(await getSetting('voice.stop_after_silence', 2));
+  return Number.isFinite(n) ? Math.min(10, Math.max(0, n)) : 2;
+}
+
 const extensionOf = (type) => (/mp4|m4a|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : /wav/.test(type) ? 'wav' : 'webm');
 
 // ElevenLabs' refusal, in words a person can act on. The details go to the server log, never the key.
@@ -52,7 +58,7 @@ const router = Router();
 router.get('/me', async (req, res) => {
   try {
     const ok = await available(req.user);
-    res.json(ok ? { available: true, maxSeconds: await maxSeconds() } : { available: false });
+    res.json(ok ? { available: true, maxSeconds: await maxSeconds(), stopAfterSilence: await stopAfterSilence() } : { available: false });
   } catch (err) {
     console.error('[voice] me', err.message);
     res.json({ available: false });
@@ -89,7 +95,8 @@ router.post('/transcribe', express.raw({ type: () => true, limit: MAX_BYTES }), 
       return res.status(502).json({ error: refusal(r.status, body) });
     }
     const text = String(body.text || '').replace(/\s+/g, ' ').trim();
-    console.log(`[voice] user ${req.user.id}: ${req.body.length} bytes, ${text.length} chars, ${Date.now() - started} ms`);
+    console.log(`[voice] user ${req.user.id}: ${req.body.length} bytes ${type}, ${text.length} chars, ${Date.now() - started} ms` +
+      (text ? '' : `, no words (detected ${body.language_code || '?'} at ${Number(body.language_probability || 0).toFixed(2)})`));
     res.json({ text });
   } catch (err) {
     const timedOut = err.name === 'TimeoutError' || err.name === 'AbortError';

@@ -198,11 +198,16 @@
 .mic.on { border-color: var(--danger); color: var(--danger); animation: mic-pulse 1.4s ease-out infinite; }
 .mic-stop { width: 12px; height: 12px; border-radius: 2px; background: var(--danger); }
 @keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
-.voice-status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; max-width: 340px; text-align: right; }
+.voice-status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; max-width: 420px; text-align: right; }
 .voice-status.live { color: var(--danger); font-variant-numeric: tabular-nums; }
 .voice-status.error { color: var(--danger); }
 .voice-hint { color: var(--muted); }
-.voice-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+.voice-meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.voice-meter i { width: 3px; border-radius: 1px; background: var(--danger); opacity: .25; transition: opacity .08s; }
+.voice-meter i:nth-child(1) { height: 35%; } .voice-meter i:nth-child(2) { height: 55%; } .voice-meter i:nth-child(3) { height: 78%; } .voice-meter i:nth-child(4) { height: 100%; }
+.voice-meter i.on { opacity: 1; }
+.voice-warn { color: var(--danger); font-weight: 600; white-space: nowrap; }
+.voice-time { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
 @media (max-width: 600px) { .voice-hint { display: none; } }
 
