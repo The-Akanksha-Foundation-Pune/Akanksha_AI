@@ -4,6 +4,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import ExpandableTable from './expandTable.jsx'
 
 const money = (v) => (v == null ? '' : `$${Number(v).toFixed(4)}`)
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '')
@@ -49,7 +50,7 @@ function Detail({ id, onClose }) {
       <div className="q-block">
         <div className="q-label">Answer{a.status !== 'complete' && <span className="pill">{a.status === 'streaming' ? 'not finished' : a.status}</span>}</div>
         {a.content?.trim()
-          ? <div className="q-answer markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{a.content}</ReactMarkdown></div>
+          ? <div className="q-answer markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ExpandableTable }}>{a.content}</ReactMarkdown></div>
           : <div className="muted small">No answer was saved{a.error ? `: ${a.error}` : '. The reply was cut off before it finished.'}</div>}
       </div>
       {d.queries.length > 0 && (

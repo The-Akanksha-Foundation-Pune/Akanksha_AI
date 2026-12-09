@@ -4,6 +4,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { appPool, appWrite, getNumberSetting } from '../../appDb.js';
+import { CLARIFY_PREFIX } from '../clarify/index.js';
 
 const client = new Anthropic();
 const SUMMARY_PREFIX = 'Summary of the earlier part of this conversation:';
@@ -143,8 +144,18 @@ router.get('/', async (req, res) => {
   try {
     const [rows] = await appPool().query(
       `SELECT c.id, c.title, c.database_name, c.model, c.updated_at, c.created_at,
-              (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.role <> 'system') AS message_count
-         FROM conversations c WHERE c.user_id = ? AND c.is_archived = 0 ORDER BY c.updated_at DESC LIMIT 300`, [req.user.id]);
+              (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.role <> 'system') AS message_count,
+              lm.id AS last_message_id, lm.role AS last_role,
+              (lm.role = 'assistant' AND LOCATE(?, lm.content) > 0) AS needs_input
+         FROM conversations c
+         LEFT JOIN messages lm ON lm.id = (
+           SELECT m.id FROM messages m
+            WHERE m.conversation_id = c.id AND m.role <> 'system'
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 1
+         )
+        WHERE c.user_id = ? AND c.is_archived = 0
+        ORDER BY c.updated_at DESC LIMIT 300`, [CLARIFY_PREFIX, req.user.id]);
     res.json({ conversations: rows });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

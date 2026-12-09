@@ -51,6 +51,11 @@
   font-size: 14px; color: var(--muted); border: none; background: none; width: 100%; text-align: left;
 }
 .conv-item .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-status { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.conv-status.running { background: var(--ok); }
+.conv-status.attention { background: #e08a2c; }
+.conv-status.unread { background: #3d7eff; }
+.conv-status.idle { background: var(--muted); opacity: .55; }
 .conv-item:hover { background: var(--surface); color: var(--text); }
 .conv-item.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
 .conv-item .del { flex: 0 0 auto; margin-left: auto; opacity: 0; font-size: 12px; padding: 2px 4px; border-radius: 4px; }
@@ -68,7 +73,17 @@
 .tether-back:hover { background: var(--sidebar); }
 .model-pill { font-size: 12.5px; color: var(--muted); background: var(--sidebar); border-radius: 999px; padding: 4px 11px; }
 
-.messages { flex: 1; overflow-y: auto; padding: 24px 16px 8px; }
+.chat-scroll { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 16px 8px; }
+.scroll-bottom {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 18px rgba(var(--shadow), .14);
+}
+.scroll-bottom:hover { background: var(--sidebar); border-color: var(--ink); }
+.scroll-bottom svg { display: block; }
 .messages-inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
 
 .empty { margin: auto; text-align: center; max-width: 620px; padding: 56px 16px 40px; }
@@ -655,3 +670,28 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .deck-theme em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--muted); }
 .deck-swatch { display: inline-flex; border-radius: 5px; overflow: hidden; border: 1px solid var(--border); flex-shrink: 0; }
 .deck-swatch i { width: 13px; height: 18px; display: block; }
+
+/* Expand a Markdown table. The table itself keeps .bubble table; this only places the control. */
+.table-expand { position: relative; display: block; width: fit-content; max-width: 100%; }
+.table-expand-btn { position: absolute; z-index: 2; top: 6px; right: 6px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(var(--shadow), .12); opacity: 0; }
+.table-expand:hover .table-expand-btn, .table-expand:focus-within .table-expand-btn, .table-expand-btn:focus-visible { opacity: 1; }
+.table-expand-btn:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+@media (max-width: 720px), (hover: none) {
+  .table-expand-btn { opacity: 1; }
+  .table-expand th:last-child { padding-right: 40px; }
+}
+.table-modal-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .45); }
+.table-modal-frame { position: fixed; display: flex; align-items: center; justify-content: center; pointer-events: none; box-sizing: border-box; padding: 18px; }
+.table-modal { pointer-events: auto; display: flex; flex-direction: column; width: min(82%, 640px); max-height: 68%; height: auto; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .2); outline: none; }
+.table-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.table-modal-head h2 { margin: 0; font-family: var(--display); font-size: 20px; letter-spacing: -.01em; line-height: 1.3; }
+.table-modal-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.table-modal-scroll { flex: 1; min-height: 0; overflow: auto; }
+.table-modal table { width: 100%; min-width: max-content; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.table-modal th, .table-modal td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table-modal th { position: sticky; top: 0; z-index: 1; background: var(--sidebar); font-weight: 600; }
+@media (max-width: 720px) {
+  .table-modal { width: min(90%, 640px); max-height: 74%; }
+  .table-modal-head { flex-wrap: wrap; }
+  .table-modal-head h2 { font-size: 17px; }
+}
