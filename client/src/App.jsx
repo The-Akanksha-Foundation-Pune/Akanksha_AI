@@ -8,6 +8,7 @@ import AdminPage from './modules/admin.jsx'
 import PreferencesPanel from './modules/preferences.jsx'
 import PrismMark from './modules/PrismMark.jsx'
 import Guide from './modules/guide.jsx'
+import IntroFilm, { shownThisVisit, markShownThisVisit } from './modules/intro.jsx'
 import OnlinePeople from './modules/people.jsx'
 import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
@@ -54,12 +55,30 @@ async function fetchMessages(id) {
 export default function App() {
   const [auth, setAuth] = useState(null) // { user, mode, googleClientId, domain }
   useEffect(() => { fetchMe().then(setAuth) }, [])
+  const [film, setFilm] = useState(null) // launch film over the app: 'again' (once per visit) or 'manual' (from the guide)
+  const userId = auth?.user?.id
+  const intro = auth?.user ? auth.intro : null // { watched, hidden }, or null when the film is off
+  useEffect(() => {
+    if (!userId || !intro || !intro.watched || intro.hidden || shownThisVisit(userId)) return
+    markShownThisVisit(userId)
+    setFilm('again')
+  }, [userId, intro])
   if (!auth) return <div className="signin"><div className="muted">Loading…</div></div>
-  if (!auth.user) return <SignIn info={auth} onSignedIn={(user) => setAuth({ ...auth, user })} />
-  return <ChatApp key={auth.user.id} user={auth.user} tetherUrl={auth.tetherUrl} onLogout={async () => { await logout(); setAuth({ ...auth, user: null }) }} />
+  // Dev sign-in answers with the user only, so /me is read again for the rest (the film, the Tether link).
+  if (!auth.user) return <SignIn info={auth} onSignedIn={(user) => { setAuth({ ...auth, user }); fetchMe().then((me) => me.user && setAuth(me)) }} />
+  // Never watched: the film is the whole page until it ends. The app is not drawn behind it.
+  if (intro && !intro.watched && !intro.hidden) {
+    return <IntroFilm mode="first" onDone={(watched) => { markShownThisVisit(userId); setAuth({ ...auth, intro: watched ? { ...intro, watched: true } : null }) }} />
+  }
+  return (
+    <>
+      <ChatApp key={auth.user.id} user={auth.user} tetherUrl={auth.tetherUrl} onWatchFilm={() => setFilm('manual')} onLogout={async () => { await logout(); setFilm(null); setAuth({ ...auth, user: null }) }} />
+      {film && <IntroFilm mode={film} onDone={() => setFilm(null)} />}
+    </>
+  )
 }
 
-function ChatApp({ user, tetherUrl, onLogout }) {
+function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [adminOpen, setAdminOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
   const [prefsOpen, setPrefsOpen] = useState(false)
@@ -499,7 +518,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
         {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : (<>
+        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : (<>
 
         <section className="messages">
           {activeMessages.length === 0 ? (

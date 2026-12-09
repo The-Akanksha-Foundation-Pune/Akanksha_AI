@@ -180,7 +180,7 @@ const LIMITS = [
   'It can make mistakes, most often by misunderstanding the question. Treat a surprising number as a reason to ask again, not as a fact.',
 ]
 
-export default function Guide({ databases, onAsk, onClose }) {
+export default function Guide({ databases, onAsk, onClose, onWatchFilm }) {
   const visible = new Set((databases || []).map((d) => d.name))
   const topics = visible.size ? TOPICS.filter((t) => t.dbs.some((d) => visible.has(d))) : TOPICS
   const jump = (id) => document.getElementById(`guide-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -192,7 +192,10 @@ export default function Guide({ databases, onAsk, onClose }) {
           <h1>What can I ask?</h1>
           <p className="guide-lead">Prism answers questions from Akanksha's own records. Ask in your own words, the way you would ask a colleague who knows the data. Below is what it knows about, with questions you can try by clicking them.</p>
         </div>
-        <button type="button" className="action-btn" onClick={onClose}>Back to chat</button>
+        <div className="guide-head-actions">
+          {onWatchFilm && <button type="button" className="action-btn" onClick={onWatchFilm}>Watch the Prism film</button>}
+          <button type="button" className="action-btn" onClick={onClose}>Back to chat</button>
+        </div>
       </div>
 
       <nav className="guide-jump" aria-label="Topics">
