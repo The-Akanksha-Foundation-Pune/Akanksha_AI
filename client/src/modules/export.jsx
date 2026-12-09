@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import ExportPanel from './exportPanel.jsx'
 
-// Export downloads. Slide colour themes still exist server-side (pptx.js THEMES); the app picks one
-// from the answer content — no manual theme menu. Ids must stay in step with server THEMES.
+// Export downloads, made only when a button here is clicked (the model never creates files). For slides the
+// server reads the answer in its context and picks the look itself (plan.js); suggestDeckTheme below is only the
+// fallback it uses when that step is off or fails. Ids must stay in step with server THEMES.
 export const DECK_THEMES = [
   { id: 'prism', name: 'Prism', swatch: ['#3A3050', '#FFD08A', '#22B8CF', '#845EF7'] },
   { id: 'ocean', name: 'Ocean', swatch: ['#12355B', '#BFE0F5', '#2A9D8F', '#4EA8DE'] },
@@ -26,86 +28,39 @@ export function suggestDeckTheme({ title = '', question = '', markdown = '', dat
 
 export const savedTheme = () => 'prism' // kept for older imports; content pick is used instead
 
-// Shared by the under-answer buttons and the create_* file cards.
-export async function downloadExport({
-  kind = 'docx',
-  title,
-  question,
-  markdown,
-  coverage,
-  database,
-  model,
-  theme,
-}) {
-  const deckTheme = theme || suggestDeckTheme({ title, question, markdown, database })
-  const res = await fetch(`/api/modules/export/${kind}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(kind === 'pptx'
-      ? { title, question, markdown, coverage, theme: deckTheme }
-      : { title, question, markdown, database, model }),
-  })
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}))
-    throw new Error(e.error || `Export failed (${res.status})`)
-  }
-  const blob = await res.blob()
-  const fallbackExt = { docx: 'docx', pptx: 'pptx', xlsx: 'xlsx', pdf: 'pdf' }[kind] || kind
-  const name = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || `report.${fallbackExt}`
-  const url = URL.createObjectURL(blob)
-  const link = Object.assign(document.createElement('a'), { href: url, download: name })
-  document.body.appendChild(link); link.click(); link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
-  return deckTheme
-}
-
-// Download buttons under every finished answer.
+// Buttons under every finished answer. Each opens the panel (exportPanel.jsx) that shows the file before it is saved;
+// Download and the Redesign chat are in the panel.
 export default function ExportAction({ conversation, message, database, modelLabel }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [open, setOpen] = useState(null) // { kind, source }
 
   const ctx = () => {
     const idx = conversation.messages.findIndex((m) => m.id === message.id)
     const question = [...conversation.messages.slice(0, idx)].reverse().find((m) => m.role === 'user')?.content || ''
+    // the questions before this one, so the slide and page plans know what the chat was about
+    const context = conversation.messages.slice(0, idx).filter((m) => m.role === 'user').map((m) => m.content).slice(-4, -1)
     return {
       title: conversation.title,
       question,
+      context,
       markdown: message.content,
       coverage: message.extras?.coverage,
       database,
       model: modelLabel,
+      messageId: message.id,
+      conversationId: conversation.id,
     }
   }
-
-  const download = async (kind = 'docx') => {
-    setBusy(kind); setError('')
-    try {
-      await downloadExport({ kind, ...ctx() })
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const slideTheme = suggestDeckTheme(ctx())
-  const slideName = DECK_THEMES.find((t) => t.id === slideTheme)?.name || 'Prism'
+  const show = (kind) => setOpen({ kind, source: ctx() })
 
   return (
     <>
-      <button type="button" className="action-btn" onClick={() => download('docx')} disabled={!!busy} title="Download as Word — also opens in Google Docs">
-        {busy === 'docx' ? 'Preparing…' : '⬇ Word / Docs'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('xlsx')} disabled={!!busy} title="Download as Excel — also opens in Google Sheets">
-        {busy === 'xlsx' ? 'Preparing…' : '⬇ Excel / Sheets'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('pptx')} disabled={!!busy} title={`Download as slides (${slideName} look, chosen from this answer) — opens in PowerPoint and Google Slides`}>
-        {busy === 'pptx' ? 'Preparing…' : '⬇ Download as slides'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('pdf')} disabled={!!busy} title="Download as PDF">
-        {busy === 'pdf' ? 'Preparing…' : '⬇ PDF'}
-      </button>
-      {error && <span className="error-text small">{error}</span>}
+      <button type="button" className="action-btn" onClick={() => show('docx')} title="See it as a Word document, change it, then download — also opens in Google Docs">⬇ Word / Docs</button>
+      <button type="button" className="action-btn" onClick={() => show('xlsx')} title="See it as a spreadsheet, then download — also opens in Google Sheets">⬇ Excel / Sheets</button>
+      <button type="button" className="action-btn" onClick={() => show('pptx')} title="Reads this answer and makes a short deck in a look that fits its subject — see it, change it, then download">⬇ Download as slides</button>
+      <button type="button" className="action-btn" onClick={() => show('page')} title="Reads this answer, designs a small web page from it and keeps it in Artifacts — a snapshot, not live data">▤ Open as page</button>
+      <button type="button" className="action-btn" onClick={() => show('page')} title="Make this answer one web page (.html) that opens in any browser">⬇ Page</button>
+      <button type="button" className="action-btn" onClick={() => show('pdf')} title="See it as a PDF, then download">⬇ PDF</button>
+      {open && <ExportPanel kind={open.kind} source={open.source} onClose={() => setOpen(null)} />}
     </>
   )
 }
