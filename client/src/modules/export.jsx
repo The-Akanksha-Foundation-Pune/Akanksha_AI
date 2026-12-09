@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Icon from './icons.jsx'
 
 // Export downloads. Slide colour themes still exist server-side (pptx.js THEMES); the app picks one
 // from the answer content — no manual theme menu. Ids must stay in step with server THEMES.
@@ -91,20 +92,23 @@ export default function ExportAction({ conversation, message, database, modelLab
   const slideTheme = suggestDeckTheme(ctx())
   const slideName = DECK_THEMES.find((t) => t.id === slideTheme)?.name || 'Prism'
 
+  // Icon buttons: the name is in the hover label and for screen readers, not on the button.
+  const FILES = [
+    { kind: 'docx', icon: 'word', label: 'Word / Docs', title: 'Download as Word (also opens in Google Docs)' },
+    { kind: 'xlsx', icon: 'excel', label: 'Excel / Sheets', title: 'Download as Excel (also opens in Google Sheets)' },
+    { kind: 'pptx', icon: 'slides', label: 'Slides', title: `Download as slides, ${slideName} look (opens in PowerPoint and Google Slides)` },
+    { kind: 'pdf', icon: 'pdf', label: 'PDF', title: 'Download as PDF' },
+  ]
+
   return (
     <>
-      <button type="button" className="action-btn" onClick={() => download('docx')} disabled={!!busy} title="Download as Word — also opens in Google Docs">
-        {busy === 'docx' ? 'Preparing…' : '⬇ Word / Docs'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('xlsx')} disabled={!!busy} title="Download as Excel — also opens in Google Sheets">
-        {busy === 'xlsx' ? 'Preparing…' : '⬇ Excel / Sheets'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('pptx')} disabled={!!busy} title={`Download as slides (${slideName} look, chosen from this answer) — opens in PowerPoint and Google Slides`}>
-        {busy === 'pptx' ? 'Preparing…' : '⬇ Download as slides'}
-      </button>
-      <button type="button" className="action-btn" onClick={() => download('pdf')} disabled={!!busy} title="Download as PDF">
-        {busy === 'pdf' ? 'Preparing…' : '⬇ PDF'}
-      </button>
+      <span className="action-group" role="group" aria-label="Download this answer">
+        {FILES.map((f) => (
+          <button key={f.kind} type="button" className={`action-btn icon tip ${busy === f.kind ? 'busy' : ''}`} onClick={() => download(f.kind)} disabled={!!busy} aria-label={f.title} data-tip={busy === f.kind ? 'Preparing…' : f.label}>
+            <Icon name={f.icon} />
+          </button>
+        ))}
+      </span>
       {error && <span className="error-text small">{error}</span>}
     </>
   )
