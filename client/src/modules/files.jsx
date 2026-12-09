@@ -95,8 +95,6 @@ export default function FilesPage({ onOpenChat }) {
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   const [format, setFormat] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
   const [sort, setSort] = useState('newest')
   const [pageSize, setPageSize] = useState(10)
   const [page, setPage] = useState(1)
@@ -113,14 +111,12 @@ export default function FilesPage({ onOpenChat }) {
     const t = setTimeout(() => setQuery(q.trim()), 300)
     return () => clearTimeout(t)
   }, [q])
-  useEffect(() => { setPage(1) }, [query, format, from, to, sort, pageSize])
+  useEffect(() => { setPage(1) }, [query, format, sort, pageSize])
 
   const load = () => {
     const params = new URLSearchParams({ sort, page: String(page), pageSize: String(pageSize) })
     if (query) params.set('q', query)
     if (format) params.set('format', format)
-    if (from) params.set('from', from)
-    if (to) params.set('to', to)
     return fetch(`/api/modules/files?${params}`).then(async (r) => {
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d.error || 'Could not load your files')
@@ -133,7 +129,7 @@ export default function FilesPage({ onOpenChat }) {
     setError('')
     load().then((d) => { if (live) setData(d) }).catch((err) => { if (live) { setData({ files: [], total: 0, page: 1, pageSize }); setError(err.message) } })
     return () => { live = false }
-  }, [query, format, from, to, sort, page, pageSize])
+  }, [query, format, sort, page, pageSize])
 
   useEffect(() => {
     if (!toast) return undefined
@@ -198,6 +194,11 @@ export default function FilesPage({ onOpenChat }) {
     try { localStorage.setItem(VIEW_KEY, next) } catch { /* the choice is only for this visit */ }
   }
 
+  const openFile = (file) => {
+    if (file.status === 'expired') { note('This file is no longer available', 'bad'); return }
+    openPreview(file)
+  }
+
   const actions = (file) => (
     <FileMenu
       file={file}
@@ -214,36 +215,39 @@ export default function FilesPage({ onOpenChat }) {
       <div className="guide-head">
         <div>
           <h1>My Files</h1>
-          <p className="guide-lead">Word documents and slide decks you download from an answer are kept here. Open one from any chat, or come back to it later.</p>
+          <p className="guide-lead">Word, Excel, slides and PDF files you download from an answer stay here. Click a name to open it.</p>
         </div>
         <div className="files-view" role="group" aria-label="Layout">
-          <button type="button" className={`action-btn ${view === 'list' ? 'on' : ''}`} onClick={() => chooseView('list')}>List</button>
-          <button type="button" className={`action-btn ${view === 'grid' ? 'on' : ''}`} onClick={() => chooseView('grid')}>Grid</button>
+          <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => chooseView('list')}>List</button>
+          <button type="button" className={view === 'grid' ? 'on' : ''} onClick={() => chooseView('grid')}>Grid</button>
         </div>
       </div>
 
       <div className="files-tools">
-        <input className="tables-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" aria-label="Search files by name" />
+        <input className="files-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" aria-label="Search files by name" />
         <select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="File type">
           <option value="">All types</option>
           {FORMATS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
-        <label className="files-date">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Created from" /></label>
-        <label className="files-date">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Created to" /></label>
-        <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort files">
+        <select className="files-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort files">
           <option value="newest">Newest</option>
           <option value="oldest">Oldest</option>
-          <option value="name">Name</option>
         </select>
       </div>
 
       <p className="files-count">{data ? `${total} file${total === 1 ? '' : 's'}` : 'Loading files…'}</p>
       {error && <div className="error-text">{error}</div>}
 
+      {!data && !error && (
+        <div className="files-skeleton" aria-hidden="true">
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="files-skel-row" />)}
+        </div>
+      )}
+
       {data && files.length === 0 && !error && (
         <div className="files-empty">
-          <h2>{query || format || from || to ? 'No files match' : 'No files yet'}</h2>
-          <p>{query || format || from || to ? 'Try a different name, type or date.' : 'Download an answer as Word or as slides. Prism keeps that file here, tied to the chat it came from.'}</p>
+          <h2>{query || format ? 'No files match' : 'No files yet'}</h2>
+          <p>{query || format ? 'Try a different name or type.' : 'Download an answer as Word, Excel, slides or PDF. Prism keeps that file here, tied to the chat it came from.'}</p>
         </div>
       )}
 
@@ -253,11 +257,9 @@ export default function FilesPage({ onOpenChat }) {
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Type</th>
                 <th>Size</th>
                 <th>Created</th>
                 <th>Last downloaded</th>
-                <th>Chat</th>
                 <th>Status</th>
                 <th><span className="sr-only">Actions</span></th>
               </tr>
@@ -265,12 +267,15 @@ export default function FilesPage({ onOpenChat }) {
             <tbody>
               {files.map((file) => (
                 <tr key={file.id}>
-                  <td className="files-name"><Icon format={file.format} /><span title={file.name}>{file.name}</span></td>
-                  <td>{file.formatLabel}</td>
-                  <td>{sizeOf(file.size)}</td>
-                  <td>{when(file.createdAt)}</td>
-                  <td>{when(file.lastDownloadedAt)}</td>
-                  <td>{file.conversationTitle || (file.conversationId ? 'Chat removed' : '—')}</td>
+                  <td>
+                    <button type="button" className="files-open" onClick={() => openFile(file)} title={file.name} disabled={file.status === 'expired'}>
+                      <Icon format={file.format} />
+                      <span>{file.name}</span>
+                    </button>
+                  </td>
+                  <td className="files-muted">{sizeOf(file.size)}</td>
+                  <td className="files-muted">{when(file.createdAt)}</td>
+                  <td className="files-muted">{when(file.lastDownloadedAt)}</td>
                   <td><span className={`file-status ${file.status}`}>{STATUS[file.status] || file.status}</span></td>
                   <td>{actions(file)}</td>
                 </tr>
@@ -288,10 +293,14 @@ export default function FilesPage({ onOpenChat }) {
                 <Icon format={file.format} />
                 {actions(file)}
               </header>
-              <h2 title={file.name}>{file.name}</h2>
-              <p>{file.formatLabel} · {sizeOf(file.size)}</p>
-              <p>{when(file.createdAt)}</p>
-              <p className="file-card-chat">{file.conversationTitle || (file.conversationId ? 'Chat removed' : 'No chat')}</p>
+              <button type="button" className="file-card-main" onClick={() => openFile(file)} disabled={file.status === 'expired'} title={file.name}>
+                <h2>{file.name}</h2>
+                <p>{file.formatLabel} · {sizeOf(file.size)}</p>
+                <p>{when(file.createdAt)}</p>
+              </button>
+              {file.conversationId
+                ? <button type="button" className="files-chat" onClick={() => onOpenChat(file.conversationId)}>{file.conversationTitle || 'Open chat'}</button>
+                : <p>No chat</p>}
               <span className={`file-status ${file.status}`}>{STATUS[file.status] || file.status}</span>
             </article>
           ))}
