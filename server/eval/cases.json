@@ -1,5 +1,5 @@
 {
-  "about": "Test questions for `npm run eval --prefix server`. Each case is asked through the real chat pipeline and its answer is checked. Fields: id, tags, database (a name, or \"auto\" to let the Auto picker choose), question, reference_sql (one SELECT run at eval time; its result is the expected answer), reference_database (where reference_sql runs when database is auto), expect {label_column, columns, pair, tolerance, max_rows} (which cells of the reference result must appear in the answer, each on the line naming its label), numbers (fixed values, or {value, tolerance}), database_expected, uses_tables, avoids_tables, includes / excludes (regular expressions, case ignored), expect_clarify (true = Prism must ask first), clarify_reply (what the test answers when Prism asks), expect_no_query, why (the mistake the case guards against), active (false = skipped). Reference queries are SELECT only.",
+  "about": "Test questions for `npm run eval --prefix server`. Each case is asked through the real chat pipeline and its answer is checked. Fields: id, tags, database (a name, or \"auto\" to let the Auto picker choose), question, reference_sql (one SELECT run at eval time; its result is the expected answer), reference_database (where reference_sql runs when database is auto), expect {label_column, columns, pair, tolerance, max_rows} (which cells of the reference result must appear in the answer, each on the line naming its label), numbers (fixed values, or {value, tolerance}), database_expected, uses_tables, avoids_tables, includes / excludes (regular expressions, case ignored), expect_clarify (true = Prism must ask first), clarify_reply (what the test answers when Prism asks), expect_no_query, no_failed_queries (true = every query the answer ran must succeed: no timeout, no collation error), why (the mistake the case guards against), active (false = skipped). Reference queries are SELECT only.",
   "cases": [
     {
       "id": "staff-headcount-now",
@@ -77,7 +77,10 @@
       "database": "AFDW",
       "question": "What is the average RAZ comprehension score for Grades 1 to 8 in the MOY 2026-2027 round, grade by grade?",
       "reference_sql": "SELECT grade_name, ROUND(AVG(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END), 1) AS avg_comprehension FROM raz_assessment_data WHERE assessment_type = 'MOY_2026-2027' AND attendance <> 'A' AND grade_name LIKE 'Grade %' GROUP BY grade_name ORDER BY grade_name",
-      "expect": { "label_column": "grade_name", "columns": ["avg_comprehension"] },
+      "expect": {
+        "label_column": "grade_name",
+        "columns": ["avg_comprehension"]
+      },
       "uses_tables": ["raz_assessment_data"],
       "avoids_tables": ["full_assessment_data", "student_full_assessment_data", "raz_assessment_data_backup_20260910"],
       "why": "26 Nov 2026: placeholder zeros for AA / Not AA children were averaged in, so grades looked like 30 rising to 71 instead of 71 to 74."
@@ -114,6 +117,28 @@
       "includes": ["absent"],
       "uses_tables": ["full_assessment_data"],
       "why": "RULES.md (9 Dec 2026): absent students have 0-mark rows, so Prism must ask whether to include them before any score question."
+    },
+    {
+      "id": "assessment-students-by-city",
+      "tags": ["assessment", "collation"],
+      "database": "AFDW",
+      "question": "How many students sat the MOY 2026-2027 assessment in each city?",
+      "reference_sql": "SELECT c.city, COUNT(DISTINCT f.student_id) AS students FROM full_assessment_data f JOIN city c ON c.school_name COLLATE utf8mb4_unicode_ci = f.school_name WHERE f.assessment_type = 'MOY' AND f.academic_year = '2026-2027' AND (f.present_absent IS NULL OR f.present_absent <> 'A') GROUP BY c.city ORDER BY c.city",
+      "expect": { "label_column": "city" },
+      "uses_tables": ["full_assessment_data", "city"],
+      "no_failed_queries": true,
+      "why": "full_assessment_data stores text as utf8mb4_unicode_ci and city as utf8mb4_0900_ai_ci; 21 of 99 failed queries before 9 Dec 2026 were this join written without COLLATE."
+    },
+    {
+      "id": "assessment-coverage-rounds",
+      "tags": ["assessment", "timeouts"],
+      "database": "AFDW",
+      "question": "How many schools have BOY and MOY assessment marks recorded, for 2025-2026 and 2026-2027?",
+      "reference_sql": "SELECT academic_year, assessment_type, COUNT(*) AS schools FROM (SELECT DISTINCT school_name, academic_year, assessment_type FROM full_assessment_data) x WHERE academic_year IN ('2025-2026','2026-2027') AND assessment_type IN ('BOY','MOY') GROUP BY academic_year, assessment_type ORDER BY academic_year, assessment_type",
+      "expect": { "pair": false },
+      "uses_tables": ["full_assessment_data"],
+      "no_failed_queries": true,
+      "why": "40 of 48 timeouts before 9 Dec 2026 were on full_assessment_data, many of them coverage checks written as COUNT(DISTINCT) over several years (over two minutes; the DISTINCT-first form takes about a second)."
     },
     {
       "id": "helpdesk-school-vs-central",
@@ -165,13 +190,13 @@
     },
     {
       "id": "budget-akanksha-fy27",
-      "tags": ["budget"],
+      "tags": ["budget", "awaiting-finance"],
       "database": "Budget",
       "question": "What is the total #Akanksha (own funds) budget for FY 2026-27?",
       "reference_sql": "SELECT ROUND(SUM(Amount)) AS akanksha_budget FROM donor WHERE Year = 'FY 2027' AND Donor = '#Akanksha'",
       "expect": {},
       "uses_tables": ["donor"],
-      "why": "FY 2026-27 is stored as 'FY 2027'."
+      "why": "FY 2026-27 is stored as 'FY 2027'. Awaiting the finance team (asked 9 Dec 2026): donor gives ₹134.9 crore for #Akanksha FY 2027, orgwise_budget ₹118.0 crore, and Prism usually reads orgwise_budget. Until they say which is right, a failure here is not a Prism fault; once they answer, add a rule to RULES.md and fix this reference."
     },
     {
       "id": "consultant-auto-picks-mgmt",

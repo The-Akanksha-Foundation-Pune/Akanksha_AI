@@ -39,6 +39,12 @@ const EMPTY_ANSWER_NOTE =
   '[System note: your last turn ended without any text, so the person has seen nothing yet: no answer, no figures and no table. ' +
   'Query results are visible only to you. Write the complete answer now from the results above, with every figure and any table written out in full. ' +
   'Do not refer to anything "above" or say you already gave it. No more queries can run.]';
+// Same mistake with some text written: a short answer that points to a table or figures "above" when none were
+// written (3 of about 100 eval answers on 9 Dec 2026, e.g. "I've answered above" after the queries).
+const HOLLOW_RE = /\b(above|already (given|shown|answered|provided|listed))\b/i;
+const HOLLOW_ANSWER_NOTE =
+  '[System note: your answer points to a table or figures "above", but the person has not seen any: query results are visible only to you, and no table was written or printed. ' +
+  'Write the complete answer now from the results, with every figure and any table written out in full. Start with the answer itself; do not apologise or mention this note. No more queries can run.]';
 const ROUND_LIMIT_NOTE =
   '[System note: the query limit for this question is reached and no more queries can run. Answer now from the results above. ' +
   'Give what the data supports, say plainly what could not be checked and why (for example a query that timed out), and suggest how the user could narrow the question.]';
@@ -189,9 +195,10 @@ router.post('/', async (req, res) => {
     let final;
     let clarify = null; // set when a tool hands the turn back to the user with questions
     let needsBreak = false; // text was streamed in an earlier round; separate it from the next round's text
-    let askedToWrite = false; // the model ended a turn without writing anything and was asked once to write the answer
+    let askedToWrite = false; // 'empty' | 'hollow': the model ended without a real answer and was asked once more to write it
     for (let round = 0; round <= maxRounds; round++) {
       const t0 = Date.now();
+      const textBefore = streamedText.length;
       // The round after the last allowed tool round runs with tools switched off, so every question ends
       // in a written answer instead of stopping mid-investigation.
       const lastRound = round === maxRounds || askedToWrite;
@@ -229,9 +236,18 @@ router.post('/', async (req, res) => {
         const tail = history[history.length - 1];
         if (tail?.role === 'user' && Array.isArray(tail.content)) {
           tail.content.push({ type: 'text', text: EMPTY_ANSWER_NOTE });
-          askedToWrite = true;
+          askedToWrite = 'empty';
           continue;
         }
+      }
+      // Text that only points to a table or figures "above" that were never written: ask once more, tools off.
+      const roundText = streamedText.slice(textBefore);
+      if (final.stop_reason === 'end_turn' && round > 0 && !lastRound && !ctx.tables?.length && roundText.trim().length < 500
+          && HOLLOW_RE.test(roundText) && !/^\s*\|.+\|\s*$/m.test(streamedText)) {
+        history.push({ role: 'assistant', content: final.content });
+        history.push({ role: 'user', content: [{ type: 'text', text: HOLLOW_ANSWER_NOTE }] });
+        askedToWrite = 'hollow';
+        continue;
       }
       if (final.stop_reason !== 'tool_use') break;
 
@@ -282,7 +298,7 @@ router.post('/', async (req, res) => {
       effort: ctx.effort,
       usage: final?.usage,
       rounds: rounds.length,
-      emptyRetry: askedToWrite, // the model ended without text and was asked once more to write (EMPTY_ANSWER_NOTE)
+      emptyRetry: askedToWrite || null, // 'empty' (no text) or 'hollow' (only pointed "above"): asked once more to write the answer
       latencyMs: info.totalLatencyMs,
       costUsd: info.costUsd ?? null,
       credits: ctx.credits ? { ...ctx.credits, spent: ctx.credits.spent + (info.costUsd || 0), balance: Math.max(0, ctx.credits.balance - (info.costUsd || 0)) } : null,
@@ -298,6 +314,11 @@ router.post('/', async (req, res) => {
       sendEvent(res, 'error', { message });
       if (assistantId) await finishMessage(assistantId, { content: streamedText, status: 'error', error: message });
       await runHook('afterResponse', ctx, { rounds: [...rounds, { response: null, latencyMs: null, error: message }], totalLatencyMs: Date.now() - startedAt });
+    } else {
+      // The person pressed Stop or closed the page. Before 9 Dec 2026 nothing was written here, so the answer
+      // stayed 'streaming' for good (9 such rows) and the model calls already made were never recorded or charged.
+      if (assistantId) await finishMessage(assistantId, { content: streamedText, status: 'stopped', error: 'Stopped before the answer finished' });
+      if (rounds.length) await runHook('afterResponse', ctx, { rounds, totalLatencyMs: Date.now() - startedAt });
     }
   } finally {
     res.end();

@@ -77,6 +77,7 @@ export function score(kase, outcome, referenceRows) {
   if (kase.database_expected) add('database', outcome.database === kase.database_expected, `used ${outcome.database}, expected ${kase.database_expected}`);
   if (kase.expect_clarify != null) add('asks first', outcome.clarified === !!kase.expect_clarify, outcome.clarified ? 'asked a clarifying question' : 'did not ask');
   if (kase.expect_no_query) add('no query', sqls.length === 0, `${sqls.length} queries ran`);
+  if (kase.no_failed_queries) { const bad = (outcome.queries || []).filter((q) => q.error); add('no failed queries', !bad.length, bad.map((q) => q.error.slice(0, 80)).join(' | ')); }
   for (const t of kase.uses_tables || []) add(`uses ${t}`, sqls.some((s) => wordRe(t).test(s)), 'table never queried');
   for (const t of kase.avoids_tables || []) add(`avoids ${t}`, !sqls.some((s) => wordRe(t).test(s)), 'table was queried');
   for (const p of kase.includes || []) add(`says /${p}/`, new RegExp(p, 'i').test(answer), 'not found');
