@@ -12,5 +12,25 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+
+    <!--
+      Cross-app feedback widget (AITA-306). Asks a person for feedback on Prism once a
+      quarter and then stays away; it is shared by every Akanksha app, so it is a plain
+      script tag rather than a React component.
+
+        - It is served by the feedback service, not by Prism. If that service is not
+          deployed, this tag 404s and nothing happens: no error, no empty modal.
+        - What it asks is a row in the feedback database, not code here. To change the
+          questions, change the seed, not this file.
+        - Who it thinks you are comes from the token endpoint below
+          (server/src/modules/feedbackwidget), which needs FEEDBACK_APP_SECRET set.
+          Without that the endpoint 404s and, again, nothing happens.
+
+      %BASE_URL% is replaced by Vite at build time: "/" locally, "/akanksha-ai/" in
+      production. A root-relative path would be wrong under the production sub-path.
+    -->
+    <script src="/feedback-api/v1/widget.js" defer
+            data-app="akanksha-ai"
+            data-token-url="%BASE_URL%api/modules/feedbackwidget/token"></script>
   </body>
 </html>

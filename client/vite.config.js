@@ -16,6 +16,14 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         '/api': `http://localhost:${apiPort}`,
+        // Local development only. The feedback widget and its API live in the separate
+        // feedback-service repo; in production nginx serves them at /feedback-api on this
+        // same host, so nothing is proxied there. FEEDBACK_API_URL in the root .env points
+        // this at a local copy (the demo harness listens on 4200).
+        '/feedback-api': {
+          target: env.FEEDBACK_API_URL || 'http://localhost:4200',
+          rewrite: (path) => path.replace(/^\/feedback-api/, ''),
+        },
       },
     },
   }
