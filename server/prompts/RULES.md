@@ -183,6 +183,25 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     - When a follow-up asks whether an earlier answer follows the programme note, re-run with
       these official cut-offs and say what differed from the earlier cut-offs.
 
+- **Assessment results and absent students.** In the assessment marks (`full_assessment_data` and
+  `student_full_assessment_data` in `AFDW`: BOY, MOY, EOY), a student who was absent
+  (`present_absent` = 'A') has a row with 0 marks. Counting those rows pulls every average,
+  percentage and ranking down, so the person has to choose.
+  - Before answering any question about assessment scores (average, percentage, pass rate, ranking,
+    comparison between schools, grades, subjects, rounds or years), ask in the `ask_user` dialog:
+    "Include or exclude absent students?" with the options "Exclude absent students" (first) and
+    "Include absent students (counted as 0)". These options are not data: leave `options_sql` empty.
+  - Ask it every time, in the same `ask_user` call as any other missing detail (year, subject). It
+    counts as one of the three questions; if four things are missing, this one stays and the least
+    important other detail is left to your judgement.
+  - Do not ask when the person has already said it in the question or chosen it earlier in the same
+    chat, or when the question is not about scores (how many students sat an assessment, how many
+    were absent, which schools have entered marks).
+  - To exclude: `present_absent IS NULL OR present_absent <> 'A'`. To include: no filter on it.
+  - In the answer, say in one line which was used and how many absent students that covers.
+  - This does not apply to RAZ, where absent children are always left out (rule above), nor to daily
+    attendance questions, where absence is the thing being measured.
+
 - **Employees, staff and attrition.** Any question about employees or staff (headcount, who works
   where, joiners, leavers, attrition, retention, tenure, probation, reporting lines) is answered
   from the `historical_employees` table in the `AFDW` database, and only from it. This is the same

@@ -11,7 +11,7 @@ import Guide from './modules/guide.jsx'
 import OnlinePeople from './modules/people.jsx'
 import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
-import ClarifyDialog from './modules/clarify.jsx'
+import ClarifyDialog, { isClarifyReply } from './modules/clarify.jsx'
 import BoardPage from './modules/boards.jsx'
 import VoiceButton from './modules/voice.jsx'
 import './App.css'
@@ -201,15 +201,37 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     textareaRef.current?.focus()
   }
 
-  // Sidebar shows the five most recent chats that have messages (plus the active one if it is older).
-  const RECENT = 5
-  const recentChats = useMemo(() => {
-    const withMessages = conversations.filter((c) => (c.local ? c.messages.length > 0 : (c.messageCount > 0 || (c.messages || []).length > 0)))
-    const list = withMessages.slice(0, RECENT)
-    const act = withMessages.find((c) => c.id === activeId)
-    if (act && !list.includes(act)) list.push(act)
-    return list
-  }, [conversations, activeId])
+  // Sidebar lists the last 15 chats that have messages (plus the open one if it is older), newest first, under
+  // date headings. The search box looks through the titles of all loaded chats, not only those 15
+  // (user requests, 9 Dec 2026; before this it showed the last five and had no search).
+  const RECENT = 15
+  const [chatSearch, setChatSearch] = useState('')
+  const chatGroups = useMemo(() => {
+    const words = chatSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const startOfToday = new Date().setHours(0, 0, 0, 0)
+    const DAY = 86400000
+    const heading = (c) => {
+      const t = c.updatedAt ? new Date(c.updatedAt).getTime() : Date.now() // a chat not yet saved is from now
+      if (!(t < startOfToday)) return 'Today'
+      if (t >= startOfToday - DAY) return 'Yesterday'
+      if (t >= startOfToday - 7 * DAY) return 'Last 7 days'
+      if (t >= startOfToday - 30 * DAY) return 'Last 30 days'
+      return 'Older'
+    }
+    const groups = []
+    let shown = 0
+    for (const c of conversations) {
+      if (!(c.local ? c.messages.length > 0 : (c.messageCount > 0 || (c.messages || []).length > 0))) continue
+      const title = String(c.title || '').toLowerCase()
+      if (!words.every((w) => title.includes(w))) continue
+      if (!words.length && ++shown > RECENT && c.id !== activeId) continue
+      const h = heading(c)
+      const g = groups.find((x) => x.heading === h)
+      if (g) g.chats.push(c); else groups.push({ heading: h, chats: [c] })
+    }
+    const order = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'Older']
+    return groups.sort((a, b) => order.indexOf(a.heading) - order.indexOf(b.heading))
+  }, [conversations, chatSearch, activeId])
 
   const deleteChat = (id) => {
     if (!id.startsWith('local-')) fetch(`/api/modules/chats/${id}`, { method: 'DELETE' }).catch(() => {})
@@ -403,17 +425,26 @@ function ChatApp({ user, tetherUrl, onLogout }) {
         <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setGuideOpen(true) }}>What can I ask?</button>
         <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(true) }}>Team board</button>
 
+        <div className="conv-search">
+          <input type="search" placeholder="Search chats" aria-label="Search chats" value={chatSearch} onChange={(e) => setChatSearch(e.target.value)} />
+        </div>
         <div className="conv-list">
-          {recentChats.map((c) => (
-            <button
-              key={c.id}
-              className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-              onClick={() => { setGuideOpen(false); setBoardOpen(false); setActiveId(c.id) }}
-            >
-              <span className="title" title={c.title}>{c.title}</span>
-              <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
-            </button>
+          {chatGroups.map((g) => (
+            <div key={g.heading} className="conv-group">
+              <div className="conv-heading">{g.heading}</div>
+              {g.chats.map((c) => (
+                <button
+                  key={c.id}
+                  className={`conv-item ${c.id === active.id ? 'active' : ''}`}
+                  onClick={() => { setGuideOpen(false); setBoardOpen(false); setActiveId(c.id) }}
+                >
+                  <span className="title" title={c.title}>{c.title}</span>
+                  <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
+                </button>
+              ))}
+            </div>
           ))}
+          {chatGroups.length === 0 && chatSearch.trim() && <div className="conv-empty">No chats match “{chatSearch.trim()}”.</div>}
         </div>
 
         <div className="sidebar-user">
@@ -491,7 +522,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             </div>
           ) : (
             <div className="messages-inner">
-              {activeMessages.map((m) => (
+              {activeMessages.map((m, mi) => isClarifyReply(activeMessages[mi - 1], m) ? null : (
                 <div key={m.id} className={`msg ${m.role}`}>
                   {m.role === 'assistant' && <div className="avatar">AI</div>}
                   <div className="bubble">
