@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { MESSAGE_ACTIONS, MESSAGE_BLOCKS } from './modules/index.jsx'
@@ -16,10 +16,12 @@ import ClarifyDialog, { isClarifyReply } from './modules/clarify.jsx'
 import BoardPage from './modules/boards.jsx'
 import ArtifactsPage from './modules/artifacts.jsx'
 import VoiceButton from './modules/voice.jsx'
+import ExpandableTable from './modules/expandTable.jsx'
 import FilesPage from './modules/files.jsx'
 import './App.css'
 
 const STORAGE_KEY = 'akanksha_ai_conversations'
+const markdownComponents = { table: ExpandableTable }
 const MODEL_LABELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-fable-5-1': 'Claude Fable 5.1' }
 
 // Starter questions on the empty chat (user request, 24 Nov 2026): real analysis questions on assessments,
@@ -45,7 +47,63 @@ async function fetchConversations() {
   const r = await fetch('/api/modules/chats')
   if (!r.ok) return []
   const d = await r.json()
-  return (d.conversations || []).map((c) => ({ id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined, messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at }))
+  return (d.conversations || []).map((c) => ({
+    id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined,
+    messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at,
+    lastMessageId: c.last_message_id || null, lastRole: c.last_role || null, needsInput: !!Number(c.needs_input),
+  }))
+}
+
+// Sidebar dot. Prism has no permission prompt, so orange is only a clarifying question still waiting
+// for an answer. Green is this tab's live reply. Blue is a finished reply in a chat that is not open.
+const CLARIFY_PREFIX = 'To answer this I need a few details:'
+const SEEN_KEY = 'akanksha_ai_chat_seen'
+const STATUS_TIP = {
+  running: 'Prism is answering this chat',
+  attention: 'Prism is waiting for your answer',
+  unread: 'New reply you have not opened',
+  idle: 'Nothing waiting in this chat',
+}
+
+function readSeen(userId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    return all[userId] && typeof all[userId] === 'object' ? all[userId] : null
+  } catch { return null }
+}
+
+function writeSeen(userId, map) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    all[userId] = map
+    localStorage.setItem(SEEN_KEY, JSON.stringify(all))
+  } catch { /* the dots still work for this visit */ }
+}
+
+function lastTurn(c) {
+  if (c.messages) {
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      const m = c.messages[i]
+      if (m.role === 'user' || m.role === 'assistant') return m
+    }
+    return null
+  }
+  if (!c.lastMessageId) return null
+  return { id: c.lastMessageId, role: c.lastRole, pending: false, content: '', clarify: c.needsInput }
+}
+
+function needsAttention(c) {
+  const last = lastTurn(c)
+  if (!last || last.pending || last.role !== 'assistant') return false
+  return !!last.clarify || String(last.content || '').includes(CLARIFY_PREFIX)
+}
+
+function chatStatus(c, { runningId, seen, viewing }) {
+  if (runningId && c.id === runningId) return 'running'
+  if (needsAttention(c)) return 'attention'
+  const last = lastTurn(c)
+  if (!viewing && seen && last && last.role === 'assistant' && !last.pending && Object.prototype.hasOwnProperty.call(seen, c.id) && seen[c.id] !== last.id) return 'unread'
+  return 'idle'
 }
 
 export default function App() {
@@ -91,11 +149,22 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const creditsOver = !!credits && credits.balance <= 0
   const [conversations, setConversations] = useState(() => [newConversation()])
   const [activeId, setActiveId] = useState(() => conversations[0].id)
+  const [seen, setSeen] = useState(() => readSeen(user.id))
   useEffect(() => {
-    fetchConversations().then((list) => setConversations((prev) => [...prev.filter((c) => c.local), ...list]))
-  }, [])
+    fetchConversations().then((list) => {
+      setConversations((prev) => [...prev.filter((c) => c.local), ...list])
+      setSeen((prev) => {
+        if (prev) return prev
+        const next = {}
+        for (const c of list) if (c.lastMessageId) next[c.id] = c.lastMessageId
+        writeSeen(user.id, next)
+        return next
+      })
+    })
+  }, [user.id])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [runningId, setRunningId] = useState(null) // the chat whose reply is in flight in this tab
   const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over
   // On narrow screens the sidebar overlays the chat, so it starts closed there.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720)
@@ -117,6 +186,11 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [selected, setSelected] = useState(() => new Set())
   const abortRef = useRef(null)
   const bottomRef = useRef(null)
+  const messagesRef = useRef(null)
+  const stickToBottom = useRef(true)
+  const scrollingToBottom = useRef(false)
+  const userScrolling = useRef(false)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const textareaRef = useRef(null)
 
   const active = useMemo(
@@ -233,9 +307,70 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   }
 
 
+  const pinToBottom = () => {
+    const el = messagesRef.current
+    if (!el || !stickToBottom.current) return
+    el.scrollTop = el.scrollHeight
+  }
+
+  // Follow new text only while the reader is already at the bottom. Scrolling up
+  // shows the arrow and leaves the place they stopped. Pin before paint so opening
+  // a chat does not flash the arrow.
+  useLayoutEffect(() => {
+    stickToBottom.current = true
+    setShowScrollBottom(false)
+    const el = messagesRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [active?.id])
+
+  useLayoutEffect(() => {
+    pinToBottom()
+  }, [activeMessages, streaming, active?.id])
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [active?.messages, streaming])
+    const root = messagesRef.current
+    const inner = root?.querySelector('.messages-inner, .empty')
+    if (!root || !inner) return
+    const observer = new ResizeObserver(() => pinToBottom())
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [active?.id, activeMessages.length === 0])
+
+  const noteScroll = () => {
+    const el = messagesRef.current
+    if (!el) return
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (scrollingToBottom.current) {
+      if (gap < 8) scrollingToBottom.current = false
+      return
+    }
+    // Layout and new answers also scroll this pane. Only a real gesture should
+    // decide that the reader has moved away from the bottom.
+    if (!userScrolling.current) return
+    const away = gap > 140
+    stickToBottom.current = !away
+    setShowScrollBottom(away && el.scrollHeight > el.clientHeight + 140)
+    if (!away) userScrolling.current = false
+  }
+
+  const markUserScroll = () => {
+    userScrolling.current = true
+    scrollingToBottom.current = false
+  }
+
+  const scrollToBottom = () => {
+    const el = messagesRef.current
+    if (!el) return
+    stickToBottom.current = true
+    setShowScrollBottom(false)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduce) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    scrollingToBottom.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
 
   useEffect(() => {
     const el = textareaRef.current
@@ -262,8 +397,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   }
 
   // Sidebar lists the last 15 chats that have messages (plus the open one if it is older), newest first, under
-  // date headings. The search box looks through the titles of all loaded chats, not only those 15
-  // (user requests, 9 Dec 2026; before this it showed the last five and had no search).
+  // date headings. The search box looks through the titles of all loaded chats, not only those 15.
   const RECENT = 15
   const [chatSearch, setChatSearch] = useState('')
   const chatGroups = useMemo(() => {
@@ -292,6 +426,23 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     const order = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'Older']
     return groups.sort((a, b) => order.indexOf(a.heading) - order.indexOf(b.heading))
   }, [conversations, chatSearch, activeId])
+  const chatOpen = !adminOpen && !guideOpen && !boardOpen && !filesOpen && !artifactsOpen
+  // Opening a chat clears its unread mark once the latest reply is finished. A reply still being written stays unread if you leave.
+  useEffect(() => {
+    if (!chatOpen) return undefined
+    const c = conversations.find((x) => x.id === activeId)
+    if (!c || c.local) return undefined
+    const last = lastTurn(c)
+    if (!last || last.pending || last.role !== 'assistant') return undefined
+    setSeen((prev) => {
+      const base = prev || {}
+      if (base[c.id] === last.id) return prev || base
+      const next = { ...base, [c.id]: last.id }
+      writeSeen(user.id, next)
+      return next
+    })
+    return undefined
+  }, [chatOpen, activeId, conversations, user.id])
 
   const deleteChat = (id) => {
     if (!id.startsWith('local-')) fetch(`/api/modules/chats/${id}`, { method: 'DELETE' }).catch(() => {})
@@ -312,6 +463,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     let convId = active.id
     setInput('')
     setStreaming(true)
+    setRunningId(convId)
     setAsking({ chatId: convId, text, at: Date.now() })
 
     // Auto mode asks the server which database fits the question: always for a new chat, and for a follow-up so the
@@ -342,9 +494,11 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
         const localId = convId // captured now: the updater below runs later, after convId has been reassigned
         setConversations((prev) => prev.map((c) => (c.id === localId ? { ...c, id: serverId, local: false, database, messageCount: 0 } : c)))
         setActiveId(serverId)
+        setRunningId(serverId)
         convId = serverId
       } catch (err) {
         setStreaming(false)
+        setRunningId(null)
         setAsking(null)
         updateConversation(convId, (c) => ({ ...c, messages: [...(c.messages || []), { id: uid(), role: 'assistant', content: '', error: err.message, steps: [] }] }))
         return
@@ -447,6 +601,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
       else patchAssistant({ pending: false, error: err.message })
     } finally {
       setStreaming(false)
+      setRunningId(null)
       abortRef.current = null
     }
   }
@@ -478,16 +633,20 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           {chatGroups.map((g) => (
             <div key={g.heading} className="conv-group">
               <div className="conv-heading">{g.heading}</div>
-              {g.chats.map((c) => (
-                <button
-                  key={c.id}
-                  className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-                  onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }}
-                >
-                  <span className="title" title={c.title}>{c.title}</span>
-                  <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
-                </button>
-              ))}
+              {g.chats.map((c) => {
+                const status = chatStatus(c, { runningId, seen, viewing: chatOpen && c.id === active.id })
+                return (
+                  <button
+                    key={c.id}
+                    className={`conv-item ${c.id === active.id ? 'active' : ''}`}
+                    onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }}
+                  >
+                    <span className={`conv-status ${status}`} title={STATUS_TIP[status]} aria-label={STATUS_TIP[status]} />
+                    <span className="title" title={c.title}>{c.title}</span>
+                    <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
+                  </button>
+                )
+              })}
             </div>
           ))}
           {chatGroups.length === 0 && chatSearch.trim() && <div className="conv-empty">No chats match “{chatSearch.trim()}”.</div>}
@@ -547,7 +706,15 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
         {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
         {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
 
-        <section className="messages">
+        <div className="chat-scroll">
+        <section
+          className="messages"
+          ref={messagesRef}
+          onScroll={noteScroll}
+          onWheel={markUserScroll}
+          onTouchMove={markUserScroll}
+          onPointerDown={markUserScroll}
+        >
           {activeMessages.length === 0 ? (
             <div className="empty">
               <h1>Ask about your data</h1>
@@ -577,7 +744,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
                     {m.role === 'assistant' ? (
                       <>
                         <StepsBlock message={m} />
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{m.content}</ReactMarkdown>
                         {m.pending && m.content && <span className="cursor" />}
                         <AnswerMeta message={m} defaultModel={modelId} />
                         {m.cached && <div className="cached-note">Reused your earlier answer to this exact question{typeof m.cached === 'string' ? ` from ${new Date(m.cached).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}. No tokens used.</div>}
@@ -637,6 +804,15 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
             </div>
           )}
         </section>
+        {showScrollBottom && (
+          <button type="button" className="scroll-bottom" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Scroll to bottom">
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M9 3.25v8.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              <path d="M4.25 8.75 9 13.75l4.75-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+        </div>
 
         <footer className="composer">
           <div className="composer-inner">

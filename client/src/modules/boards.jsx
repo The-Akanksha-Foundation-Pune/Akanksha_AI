@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import Icon from './icons.jsx'
 import { Avatar } from './auth.jsx'
 import { CoverageStrip } from './coverage.jsx'
+import ExpandableTable from './expandTable.jsx'
 
 // Team board (user request, 29 Nov 2026). PinAction is the button under an answer; BoardPage lists what
 // people have pinned. The server only returns pins whose data the viewer may see. "Ask again" sends the
@@ -51,7 +52,7 @@ function Pin({ pin, onAsk, onRemoved }) {
       </header>
       <h2 className="pin-question">{pin.question}</h2>
       <div className={`pin-answer bubble ${open ? 'open' : ''}`}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{pin.answer}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ExpandableTable }}>{pin.answer}</ReactMarkdown>
       </div>
       <CoverageStrip coverage={pin.extras?.coverage} />
       <div className="pin-foot">
