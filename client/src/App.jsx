@@ -10,10 +10,11 @@ import PrismMark from './modules/PrismMark.jsx'
 import Guide from './modules/guide.jsx'
 import IntroFilm, { shownThisVisit, markShownThisVisit } from './modules/intro.jsx'
 import OnlinePeople from './modules/people.jsx'
+import ThemeSwitch from './modules/theme.jsx'
 import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
 import ClarifyDialog, { isClarifyReply } from './modules/clarify.jsx'
-import BoardPage from './modules/boards.jsx'
+import BoardPage, { ShareChatButton } from './modules/boards.jsx'
 import ArtifactsPage from './modules/artifacts.jsx'
 import VoiceButton from './modules/voice.jsx'
 import ExpandableTable from './modules/expandTable.jsx'
@@ -78,6 +79,19 @@ function writeSeen(userId, map) {
     all[userId] = map
     localStorage.setItem(SEEN_KEY, JSON.stringify(all))
   } catch { /* the dots still work for this visit */ }
+}
+
+// The chat that was open, per person, so a refresh comes back to it instead of a new chat (user request, 9 Dec 2026).
+const ACTIVE_KEY = 'akanksha_ai_active_chat'
+function readActive(userId) {
+  try { const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}'); return typeof all[userId] === 'string' ? all[userId] : null } catch { return null }
+}
+function writeActive(userId, id) {
+  try {
+    const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}')
+    if (id) all[userId] = id; else delete all[userId]
+    localStorage.setItem(ACTIVE_KEY, JSON.stringify(all))
+  } catch { /* a refresh then starts a new chat, as before */ }
 }
 
 function lastTurn(c) {
@@ -153,9 +167,13 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [conversations, setConversations] = useState(() => [newConversation()])
   const [activeId, setActiveId] = useState(() => conversations[0].id)
   const [seen, setSeen] = useState(() => readSeen(user.id))
+  const restoreId = useRef(readActive(user.id)) // read once at mount: the effect below clears the stored id while the blank chat is open
   useEffect(() => {
     fetchConversations().then((list) => {
       setConversations((prev) => [...prev.filter((c) => c.local), ...list])
+      // Back to the chat that was open before the refresh, if it still exists.
+      const stored = restoreId.current
+      if (stored && list.some((c) => c.id === stored)) setActiveId(stored)
       setSeen((prev) => {
         if (prev) return prev
         const next = {}
@@ -200,6 +218,8 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     () => conversations.find((c) => c.id === activeId) || conversations[0],
     [conversations, activeId],
   )
+  // Remember the open chat for the next refresh; a new, unsent chat clears it so "New chat" then refresh stays new.
+  useEffect(() => { if (active) writeActive(user.id, active.local ? null : active.id) }, [active?.id, active?.local, user.id])
   useEffect(() => {
     if (!active || active.local || active.messages !== undefined) return
     fetch(`/api/modules/chats/${active.id}`).then(async (r) => {
@@ -697,6 +717,8 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           {!adminOpen && (routing
             ? <div className="model-pill" title={`Lookups: ${MODEL_LABELS[routing.lookup] || routing.lookup}\nAggregates: ${MODEL_LABELS[routing.aggregate] || routing.aggregate}\nAnalysis: ${MODEL_LABELS[routing.analysis] || routing.analysis}`}>Auto · {(MODEL_LABELS[routing.lookup] || routing.lookup).replace('Claude ', '')} → {(MODEL_LABELS[routing.analysis] || routing.analysis).replace('Claude ', '')}</div>
             : <div className="model-pill" title={modelId}>{MODEL_LABELS[modelId] || modelId || "Model"}</div>)}
+          {chatOpen && <ShareChatButton conversation={active} />}
+          <ThemeSwitch />
           <OnlinePeople />
           {tetherUrl && <a className="action-btn tether-back" href={tetherUrl} title="Return to the Tether home page">← Back to Tether</a>}
         </header>
@@ -707,7 +729,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
         {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
+        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage user={user} onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
 
         <div className="chat-scroll">
         <section

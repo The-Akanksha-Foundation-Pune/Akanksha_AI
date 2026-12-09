@@ -23,10 +23,13 @@
   font-size: 16px;
   color: var(--text);
   background: var(--bg);
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark theme. The `dark` class on <html> is set by modules/theme.jsx from the person's choice
+   (light, dark, or match the system; header switch, user request 9 Dec 2026). */
+:root.dark {
+    color-scheme: dark;
     --bg: #1d1529;
     --sidebar: #150f1f;
     --surface: #281e38;
@@ -44,7 +47,6 @@
     --danger: #ff8a80;
     --ok: #6fd09a;
     --shadow: 0, 0, 0;
-  }
 }
 
 * { box-sizing: border-box; }

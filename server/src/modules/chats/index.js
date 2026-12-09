@@ -182,17 +182,22 @@ router.get('/:id', async (req, res) => {
       [reqs] = await appPool().query(`SELECT message_id, SUBSTRING_INDEX(GROUP_CONCAT(model ORDER BY id DESC), ',', 1) AS model, SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(effort,'') ORDER BY id DESC), ',', 1) AS effort, SUM(cost_usd) AS cost_usd, SUM(latency_ms) AS latency_ms, COUNT(*) AS rounds FROM api_requests WHERE message_id IN (${ph}) GROUP BY message_id`, ids);
       // migration 011; before it is applied these two simply stay empty
       [extras] = await appPool().query(`SELECT message_id, extras FROM message_extras WHERE message_id IN (${ph})`, ids).catch(() => [[]]);
-      [pins] = await appPool().query(`SELECT source_message_id FROM board_pins WHERE removed_at IS NULL AND source_message_id IN (${ph})`, ids).catch(() => [[]]);
+      // migration 016 adds who a pin is for; before it, every pin is for everyone
+      [pins] = await appPool().query(
+        `SELECT p.id, p.source_message_id, p.audience, g.name AS group_name FROM board_pins p LEFT JOIN user_groups g ON g.id = p.group_id AND g.removed_at IS NULL
+          WHERE p.removed_at IS NULL AND p.source_message_id IN (${ph})`, ids)
+        .catch(() => appPool().query(`SELECT id, source_message_id FROM board_pins WHERE removed_at IS NULL AND source_message_id IN (${ph})`, ids))
+        .catch(() => [[]]);
     }
     const parse = (v) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
     const extrasMap = Object.fromEntries(extras.map((e) => [e.message_id, parse(e.extras)]));
-    const pinned = new Set(pins.map((p) => p.source_message_id));
+    const pinned = new Map(pins.map((p) => [p.source_message_id, { id: Number(p.id), to: p.audience === 'group' ? (p.group_name || 'A removed group') : 'Everyone' }]));
     const fbMap = Object.fromEntries(fb.map((f) => [f.message_id, f.rating]));
     const metaMap = Object.fromEntries(reqs.map((r) => [r.message_id, { model: r.model, effort: r.effort || null, costUsd: Number(r.cost_usd) || 0, latencyMs: Number(r.latency_ms) || 0, rounds: Number(r.rounds) || 0 }]));
     const messages = msgs.map((m) => ({
       id: m.id, role: m.role, content: m.content, error: m.error || undefined,
       pending: false, feedback: fbMap[m.id] || 0, meta: metaMap[m.id] || null, createdAt: m.created_at,
-      extras: extrasMap[m.id] || undefined, pinned: pinned.has(m.id) || undefined,
+      extras: extrasMap[m.id] || undefined, pinned: pinned.has(m.id) || undefined, pinId: pinned.get(m.id)?.id, pinnedTo: pinned.get(m.id)?.to,
       steps: runs.filter((r) => r.message_id === m.id).map((r) => ({ id: `run-${r.id}`, module: 'sql', tool: 'run_sql', status: r.error ? 'error' : 'done', error: r.error || undefined, ui: { sql: r.sql_text, rowCount: r.row_count, truncated: !!r.truncated, durationMs: r.duration_ms } })),
     }));
     res.json({ conversation: { id: conv.id, title: conv.title, database: conv.database_name, model: conv.model }, messages });
