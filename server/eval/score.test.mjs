@@ -24,4 +24,10 @@ assert.equal(swapped.status, 'fail');
 const wrongTable = score(kase, { answer: '| Grade 1 | 71.2 |\n| Grade 2 | 71.4 |', queries: [{ sql: 'SELECT 1 FROM full_assessment_data' }] }, rows);
 assert.equal(wrongTable.status, 'fail');
 assert.equal(score({ avoids_tables: ['employees'] }, { answer: 'x', queries: [{ sql: 'SELECT 1 FROM historical_employees' }] }).status, 'pass');
+// A soft hyphen or zero-width space inside a value must not hide it (eval run #7: itsupport.pune.1@akank\u00ADsha.org).
+const who = { expect: { label_column: 'assigned_to', columns: ['tickets'] } };
+const whoRows = [{ assigned_to: 'itsupport.pune.1@akanksha.org', tickets: 20 }];
+assert.equal(score(who, { answer: '| itsupport.pune.1@akank\u00ADsha.org | 20 |', queries: [] }, whoRows).status, 'pass');
+assert.equal(score(who, { answer: '| itsupport.pune.1@akank\u200Bsha.org | 20 |', queries: [] }, whoRows).status, 'pass');
+assert.equal(score(who, { answer: '| itsupport.pune.2@akanksha.org | 20 |', queries: [] }, whoRows).status, 'fail');
 console.log('score.js: all checks passed');
