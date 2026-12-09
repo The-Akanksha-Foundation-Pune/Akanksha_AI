@@ -11,6 +11,9 @@ import { clarifyText, CLARIFY_PREFIX } from '../modules/clarify/index.js';
 import { ownConversation, setConversationDatabase, addMessage, finishMessage, touchConversation, buildHistory, maybeCompact, findRecentAnswer } from '../modules/chats/index.js';
 
 const router = Router();
+
+// A new chat is named after its first question, cut at a whole word (before 9 Dec 2026: at 80 characters, mid-word).
+const chatTitle = (q) => { const t = String(q || '').replace(/\s+/g, ' ').trim(); if (t.length <= 80) return t; const cut = t.slice(0, 79); const sp = cut.lastIndexOf(' '); return `${cut.slice(0, sp > 40 ? sp : 79).replace(/[\s,;:.-]+$/, '')}…` };
 const client = new Anthropic();
 
 const currentModel = async () => process.env.CLAUDE_MODEL || (await getSetting('default_model', 'claude-opus-5-5'));
@@ -139,7 +142,7 @@ router.post('/', async (req, res) => {
       ctx.messageId = assistantId;
       summary = before.summary;
       history = [...before.turns, { role: 'user', content: question }];
-      if (before.totalTurns === 0) await touchConversation(conv.id, { title: question.slice(0, 80) });
+      if (before.totalTurns === 0) await touchConversation(conv.id, { title: chatTitle(question) });
 
       // Identical recent question from the same person: reuse the earlier answer, no model call.
       if (before.totalTurns === 0) {
