@@ -49,8 +49,10 @@ router.get('/:id/download', wrap(async (req, res) => {
   const got = await readStored(req.user.id, req.params.id);
   if (!got) return res.status(404).json({ error: 'Unknown file' });
   if (!got.onDisk) return res.status(410).json({ error: 'This file is no longer available.', file: present(got.row, false) });
-  const inline = req.query.inline === '1' && got.row.format === 'pdf';
-  if (!inline) await markDownloaded(req.user.id, got.row.id);
+  // ?inline=1 is the preview reading the bytes: not a download. Only a PDF is served inline (the browser's viewer).
+  const forPreview = req.query.inline === '1';
+  const inline = forPreview && got.row.format === 'pdf';
+  if (!forPreview) await markDownloaded(req.user.id, got.row.id);
   const ascii = got.row.display_name.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || `file.${got.row.format}`;
   res.setHeader('Content-Type', got.row.mime);
   res.setHeader('Content-Length', got.buffer.length);

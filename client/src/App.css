@@ -853,3 +853,45 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .intro-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); cursor: pointer; }
 .guide-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 720px) { .intro-window { width: 94vw; height: 80vh; } .intro-play { font-size: 15px; } .intro-play small { display: none; } }
+
+/* My Files viewers (fileViewers.jsx): each file type in its own viewer */
+.files-preview:is(.fv-pdf-modal, .fv-docx-modal, .fv-sheets-modal, .fv-slides-modal, .fv-csv-modal, .fv-md-modal) { width: min(96vw, 1120px); height: min(92vh, 980px); display: flex; flex-direction: column; }
+.fv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #eceaef; }
+.fv-body:has(> .file-preview-text) { border: 0; background: none; }
+.fv-wait { padding: 24px; }
+.fv-scroll { flex: 1; overflow: auto; min-height: 0; }
+.fv-frame { flex: 1; width: 100%; border: 0; background: #525659; min-height: 60vh; }
+.fv-docx { background: #e8e6ec; }
+.fv-docx .docx-wrapper { background: transparent; padding: 24px 12px; }
+.fv-docx .docx-wrapper > section.docx { box-shadow: 0 2px 14px rgba(0, 0, 0, 0.14); margin-bottom: 24px; }
+.fv-md { max-width: 780px; margin: 24px auto; background: #fff; color: #222; padding: 48px 56px; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.12); line-height: 1.55; }
+.fv-md table { border-collapse: collapse; } .fv-md th, .fv-md td { border: 1px solid #ccd5e3; padding: 4px 8px; }
+.fv-sheet { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #fff; }
+.fv-grid { border-collapse: collapse; table-layout: fixed; font: 13px Calibri, Carlito, 'Segoe UI', sans-serif; color: #222; }
+.fv-grid th, .fv-grid td { border: 1px solid #e1e1e1; padding: 3px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 22px; }
+.fv-grid thead th, .fv-grid tbody th { background: #f3f3f3; color: #666; font-weight: 400; text-align: center; position: sticky; z-index: 1; }
+.fv-grid thead th { top: 0; z-index: 2; }
+.fv-grid tbody th { left: 0; }
+.fv-tabs { display: flex; gap: 2px; padding: 0 8px; background: #f3f3f3; border-top: 1px solid #ddd; overflow-x: auto; flex: none; }
+.fv-tabs button { border: 0; background: transparent; padding: 7px 14px; font: inherit; font-size: 13px; color: #555; cursor: pointer; white-space: nowrap; }
+.fv-tabs button.on { background: #fff; color: #1d6f42; font-weight: 600; border-bottom: 2px solid #1d6f42; }
+.fv-more { color: #6b6578; font-size: 12px; margin: 8px 12px; }
+.fv-slides { background: #e8e6ec; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.fv-slide-wrap { width: min(100%, 960px); display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.fv-slide { position: relative; width: 100%; margin: 0; overflow: hidden; container-type: inline-size; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.16); font-family: Calibri, Carlito, 'Segoe UI', sans-serif; color: #000; }
+.fv-item { position: absolute; box-sizing: border-box; }
+img.fv-item { object-fit: fill; }
+.fv-shape { display: flex; }
+.fv-tx { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; overflow-wrap: break-word; }
+.fv-tx p { white-space: inherit; }
+.fv-bu { display: inline-block; min-width: 1.1em; margin-left: -1.1em; }
+.fv-stable { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.fv-stable td { padding: 0; }
+.fv-stable .fv-tx { display: block; }
+.fv-slide-no { align-self: flex-end; font-size: 12px; color: #6b6578; }
+.fv-notes { margin: 0; background: #fff; border-left: 3px solid #b9b3c6; padding: 8px 12px; font-size: 13px; color: #333; white-space: pre-wrap; }
+.fv-notes-toggle { align-self: flex-end; font-size: 13px; color: #444; display: flex; gap: 6px; align-items: center; }
+/* Prism's Word files are in Calibri. Where Calibri is not installed (most Macs, Linux), the Word viewer would fall
+   back to a serif; this alias makes "Calibri" mean the nearest sans-serif instead. */
+@font-face { font-family: 'Calibri'; src: local('Calibri'), local('Carlito'), local('Segoe UI'), local('Helvetica Neue'), local('Arial'); }
+@font-face { font-family: 'Calibri'; font-weight: 700; src: local('Calibri Bold'), local('Calibri-Bold'), local('Carlito Bold'), local('Segoe UI Bold'), local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'), local('Arial Bold'), local('Arial-BoldMT'); }

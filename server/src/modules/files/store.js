@@ -302,9 +302,21 @@ export async function previewStored(userId, id) {
   if (!got.onDisk) return { file: present(got.row, false), kind: 'expired', message: 'This file is no longer available. It may have been removed from storage.' };
   const { row, buffer } = got;
   const file = present(row, true);
+  // Each type gets its own viewer (user request, 9 Dec 2026). Word and PDF are drawn in the browser from the file
+  // itself (fetched with ?inline=1, which does not count as a download); Excel and slides are read here.
   if (row.format === 'pdf') return { file, kind: 'pdf' };
+  if (row.format === 'docx') return { file, kind: 'docx' };
   if (row.format === 'txt' || row.format === 'md' || row.format === 'csv') {
-    return { file, kind: 'text', text: buffer.toString('utf8').slice(0, 20000) };
+    return { file, kind: row.format === 'txt' ? 'text' : row.format, text: buffer.toString('utf8').slice(0, 200000) };
+  }
+  if (row.format === 'xlsx' || row.format === 'pptx') {
+    try {
+      const { readWorkbook, readDeck } = await import('./viewers.js');
+      if (row.format === 'xlsx') return { file, kind: 'sheets', ...(await readWorkbook(buffer)) };
+      return { file, kind: 'slides', ...(await readDeck(buffer)) };
+    } catch (err) {
+      console.warn('[files] viewer failed, showing the text instead:', err.message);
+    }
   }
   if (row.format === 'docx' || row.format === 'pptx' || row.format === 'xlsx') {
     try {

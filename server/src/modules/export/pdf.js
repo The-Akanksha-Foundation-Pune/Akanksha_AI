@@ -70,6 +70,7 @@ function writeMarkdown(doc, markdown) {
           doc.y = top + maxH;
           doc.moveTo(doc.page.margins.left, doc.y).lineTo(doc.page.margins.left + pageW, doc.y).strokeColor('#BFBFBF').stroke();
         }
+        doc.x = doc.page.margins.left; // the last cell left the cursor in the last column: text after a table started there, squeezed to the right
         doc.moveDown(0.5);
         break;
       }
