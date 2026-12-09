@@ -70,6 +70,15 @@ async function shrinkPhoto(file) {
 }
 const captionFromName = (name) => String(name).replace(/\.[a-z0-9]+$/i, '').replace(/^(img|dsc|pxl|photo)[_-]?\d*[_-]?/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
 
+const DOC_KINDS = new Set(['docx', 'xlsx', 'pdf'])
+// The chat's name is cut from the first question; a cut-off name makes a poor document title, so then use the question whole.
+const docTitle = (s) => {
+  const t = String(s?.title || '').trim()
+  const q = String(s?.question || '').replace(/\s+/g, ' ').trim()
+  if (t && !(q.length > t.length && q.startsWith(t.replace(/…$/, '')))) return t
+  return (q.length > 120 ? `${q.slice(0, 117)}…` : q) || 'Report'
+}
+
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
 
 const shareLink = (token) => `${window.location.origin}${import.meta.env.BASE_URL}api/modules/export/page/shared/${token}`
@@ -79,7 +88,7 @@ async function copy(text) {
 
 // ---- previews ----
 
-function DocPreview({ title, question, markdown }) {
+function DocPreview({ title, question, markdown }) { // question '' = the block is hidden
   return (
     <div className="xp-scroll xp-paper-bg">
       <article className="xp-paper">
@@ -171,7 +180,8 @@ function SlidePreview({ slides, colors, pictures = [] }) {
  */
 export default function ExportPanel({ kind, source, initialPage, onClose, onKept }) {
   const [view, setView] = useState(initialPage ? { page: initialPage } : null)
-  const [doc, setDoc] = useState(source ? { markdown: source.markdown } : {}) // what the file is made from
+  // what the file is made from; for Word / Excel / PDF, Redesign can also change the title and hide the question block
+  const [doc, setDoc] = useState(source ? { markdown: source.markdown, ...(DOC_KINDS.has(kind) ? { title: docTitle(source), showQuestion: true } : {}) } : {})
   const [loading, setLoading] = useState(!initialPage)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -190,11 +200,12 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
   const started = useRef(false) // React runs effects twice in development: draw (and pay for a plan) once
   const sending = useRef(false) // a second click before the first reply would send the change twice
 
-  const base = source ? { title: source.title, question: source.question, markdown: source.markdown, coverage: source.coverage, database: source.database, context: source.context } : null
+  const base = source ? { title: doc.title || source.title, question: doc.showQuestion === false ? '' : source.question, markdown: source.markdown, coverage: source.coverage, database: source.database, context: source.context } : null
 
   // Draw the preview for the current state of the document.
   const draw = async (state, { fresh = false } = {}) => {
     setLoading(true); setError('')
+    const head = state.title ? { title: state.title, question: state.showQuestion === false ? '' : source?.question } : {}
     try {
       if (kind === 'page') {
         const r = await postJson('/api/modules/export/page', { ...base, messageId: source.messageId, conversationId: source.conversationId, fresh, format: 'json' })
@@ -206,10 +217,10 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
         setDoc({ plan: r.plan })
         setView({ slides: r.slides, colors: r.colors, planned: r.planned })
       } else if (kind === 'xlsx') {
-        const r = await postJson('/api/modules/export/xlsx', { ...base, markdown: state.markdown, preview: true })
+        const r = await postJson('/api/modules/export/xlsx', { ...base, ...head, markdown: state.markdown, preview: true })
         setView({ sheets: r.sheets })
       } else if (kind === 'pdf') {
-        const { blob, name } = await postBlob('/api/modules/export/pdf', { ...base, markdown: state.markdown, preview: true }) // a preview is not kept in My Files
+        const { blob, name } = await postBlob('/api/modules/export/pdf', { ...base, ...head, markdown: state.markdown, preview: true }) // a preview is not kept in My Files
         if (pdfUrl.current) URL.revokeObjectURL(pdfUrl.current)
         pdfUrl.current = URL.createObjectURL(blob)
         setView({ pdf: pdfUrl.current, blob, name })
@@ -338,7 +349,7 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
                 : kind === 'pdf' ? <iframe className="page-panel-frame" title="PDF preview" src={view.pdf} />
                   : kind === 'xlsx' ? <SheetPreview sheets={view.sheets} />
                     : kind === 'pptx' ? <SlidePreview slides={view.slides} colors={view.colors} pictures={pictures} />
-                      : <DocPreview title={source?.title} question={source?.question} markdown={view.markdown} />
+                      : <DocPreview title={doc.title || source?.title} question={doc.showQuestion === false ? '' : source?.question} markdown={view.markdown} />
             )}
           </div>
           {chatOpen && source && (

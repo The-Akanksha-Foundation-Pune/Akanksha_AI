@@ -106,6 +106,9 @@ function chatStatus(c, { runningId, seen, viewing }) {
   return 'idle'
 }
 
+// same rule as the server's (routes/chat.js): the first question, cut at a whole word
+const chatTitle = (q) => { const t = String(q || '').replace(/\s+/g, ' ').trim(); if (t.length <= 80) return t; const cut = t.slice(0, 79); const sp = cut.lastIndexOf(' '); return `${cut.slice(0, sp > 40 ? sp : 79).replace(/[\s,;:.-]+$/, '')}…` }
+
 export default function App() {
   const [auth, setAuth] = useState(null) // { user, mode, googleClientId, domain }
   useEffect(() => { fetchMe().then(setAuth) }, [])
@@ -512,7 +515,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     setAsking(null)
     updateConversation(convId, (c) => ({
       ...c,
-      title: (c.messages || []).length === 0 ? text.slice(0, 80) : c.title,
+      title: (c.messages || []).length === 0 ? chatTitle(text) : c.title,
       database,
       messageCount: (c.messageCount || 0) + 2,
       messages: [...history, assistantMsg],

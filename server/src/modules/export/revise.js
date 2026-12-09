@@ -27,8 +27,10 @@ const CHANGE_NOTE =
 
 const DOC_SYSTEM =
   'You edit a short document made from one answer that Prism, the Akanksha Foundation\'s data assistant, gave a colleague. ' +
-  'You get the document as Markdown, with each table replaced by a [TABLE n] marker, and a change the person asked for. ' +
-  'Reply with ONLY one JSON object, no prose, no code fence: {"markdown": string (the whole changed document), "reply": string (one short sentence to the person saying what you changed)}.\n' +
+  'You get the document\'s title, whether the question block under the title is shown, and its body as Markdown with each table replaced by a [TABLE n] marker, ' +
+  'and a change the person asked for. The title and the question block are part of the document: change them when asked.\n' +
+  'Reply with ONLY one JSON object, no prose, no code fence: {"title": string (the document title, at most 120 characters; never empty), ' +
+  '"show_question": boolean (whether the question block is shown), "markdown": string (the whole changed body), "reply": string (one short sentence to the person saying what you changed)}.\n' +
   'Rules:\n' +
   '- Keep a [TABLE n] marker on its own line to keep that table; move it to move the table; leave it out to remove the table. Never retype table rows or invent a table.\n' +
   '- Use ONLY facts and numbers that are in the answer. Never calculate a new number, never round, never add a number.\n' +
@@ -115,16 +117,21 @@ router.post('/revise', async (req, res) => {
 
     // Word, Excel, PDF: change the Markdown the file is made from
     const currentText = typeof state.markdown === 'string' && state.markdown.trim() ? state.markdown : markdown;
+    const currentTitle = squeeze(state.title ?? req.body.title).slice(0, 120) || 'Report';
+    const showQuestion = state.showQuestion !== false;
     const { text, raws } = markTables(currentText);
     const original = currentText === markdown ? '' : `Original answer (for facts only):\n${markTables(markdown).text.slice(0, 10_000)}\n\n`;
-    const body = `${top}\n${original}Document now:\n${text.slice(0, 14_000)}\n${end}`;
+    const body = `${top}\n${original}Document now:\nTitle: ${currentTitle}\nQuestion block under the title: ${showQuestion ? 'shown' : 'hidden'}\nBody:\n${text.slice(0, 14_000)}\n${end}`;
     const raw = await call(DOC_SYSTEM, body, 'doc_revise');
     if (!raw || typeof raw.markdown !== 'string' || !raw.markdown.trim()) return res.json({ ok: false, reply: squeeze(raw?.reply).slice(0, 300) || NO_CHANGE });
     const source = new Set(numbersIn(`${markdown}\n${question}`));
     const { markdown: next, dropped } = restoreDoc(raw.markdown, raws, source);
     if (!next) return res.json({ ok: false, reply: NO_CHANGE });
     const reply = (squeeze(raw.reply).slice(0, 300) || 'Done.') + (dropped ? ` (${dropped} line${dropped > 1 ? 's' : ''} with figures not in the answer ${dropped > 1 ? 'were' : 'was'} left out.)` : '');
-    return res.json({ ok: true, reply, state: { markdown: next } });
+    // the title is written by the model, so it gets the same number check as the body; a bad one keeps the old title
+    const newTitle = squeeze(raw.title).slice(0, 120);
+    const title = newTitle && numbersGrounded(newTitle, source) ? newTitle : currentTitle;
+    return res.json({ ok: true, reply, state: { markdown: next, title, showQuestion: typeof raw.show_question === 'boolean' ? raw.show_question : showQuestion } });
   } catch (err) {
     console.error('export revise:', err);
     res.status(500).json({ error: 'Could not change the document' });
