@@ -441,6 +441,11 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   // date headings. The search box looks through the titles of all loaded chats, not only those 15.
   const RECENT = 15
   const [chatSearch, setChatSearch] = useState('')
+  const [editing, setEditing] = useState(null)
+  const skipRename = useRef(false)
+  const renameTimer = useRef(null)
+  const renameOriginal = useRef('')
+  const renameSeq = useRef(0)
   const chatGroups = useMemo(() => {
     const words = chatSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const startOfToday = new Date().setHours(0, 0, 0, 0)
@@ -485,6 +490,62 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     return undefined
   }, [chatOpen, activeId, conversations, user.id])
 
+  const writeTitle = async (id, title, previous) => {
+    const seq = ++renameSeq.current
+    updateConversation(id, (c) => ({ ...c, title }))
+    if (String(id).startsWith('local-')) return
+    try {
+      const r = await fetch(`/api/modules/chats/${id}/title`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d.error || 'Could not rename this chat')
+    } catch {
+      if (seq === renameSeq.current) updateConversation(id, (c) => ({ ...c, title: previous }))
+    }
+  }
+
+  // A pause while typing stores the name. Leaving the field stores it and closes the box. An empty name is put back.
+  const storeRename = (id, name) => {
+    const title = String(name || '').trim().slice(0, 255)
+    const previous = renameOriginal.current
+    const current = conversations.find((c) => c.id === id)
+    if (!title) return false
+    if (title === (current?.title ?? previous)) return true
+    writeTitle(id, title, previous)
+    return true
+  }
+
+  const saveRename = () => {
+    if (renameTimer.current) { clearTimeout(renameTimer.current); renameTimer.current = null }
+    if (skipRename.current) { skipRename.current = false; return }
+    const pending = editing
+    if (!pending) return
+    setEditing(null)
+    const previous = renameOriginal.current
+    if (!storeRename(pending.id, pending.name)) {
+      const current = conversations.find((c) => c.id === pending.id)
+      if (current && current.title !== previous) writeTitle(pending.id, previous, current.title)
+    }
+  }
+
+  const queueRename = (id, name) => {
+    if (renameTimer.current) clearTimeout(renameTimer.current)
+    renameTimer.current = setTimeout(() => {
+      renameTimer.current = null
+      storeRename(id, name)
+    }, 400)
+  }
+
+  const cancelRename = () => {
+    if (renameTimer.current) { clearTimeout(renameTimer.current); renameTimer.current = null }
+    skipRename.current = true
+    const pending = editing
+    const previous = renameOriginal.current
+    setEditing(null)
+    if (!pending) return
+    const current = conversations.find((c) => c.id === pending.id)
+    if (current && current.title !== previous) writeTitle(pending.id, previous, current.title)
+  }
+
   const deleteChat = (id) => {
     if (!id.startsWith('local-')) fetch(`/api/modules/chats/${id}`, { method: 'DELETE' }).catch(() => {})
     setConversations((prev) => {
@@ -528,7 +589,8 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     // First message of a browser-only chat: create it on the server and swap the id.
     if (active.local) {
       try {
-        const r = await fetch('/api/modules/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database }) })
+        const named = active.title && active.title !== 'New chat' ? active.title : undefined
+        const r = await fetch('/api/modules/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, title: named }) })
         const d = await r.json()
         if (!r.ok) throw new Error(d.error || 'Could not start a chat')
         const serverId = d.conversation.id
@@ -553,7 +615,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     setAsking(null)
     updateConversation(convId, (c) => ({
       ...c,
-      title: (c.messages || []).length === 0 ? chatTitle(text) : c.title,
+      title: (c.messages || []).length === 0 && (!c.title || c.title === 'New chat') ? chatTitle(text) : c.title,
       database,
       messageCount: (c.messageCount || 0) + 2,
       messages: [...history, assistantMsg],
@@ -676,16 +738,37 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
               <div className="conv-heading">{g.heading}</div>
               {g.chats.map((c) => {
                 const status = chatStatus(c, { runningId, seen, viewing: chatOpen && c.id === active.id })
+                const openChat = () => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }
                 return (
-                  <button
-                    key={c.id}
-                    className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-                    onClick={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }}
-                  >
-                    <span className={`conv-status ${status}`} title={STATUS_TIP[status]} aria-label={STATUS_TIP[status]} />
-                    <span className="title" title={c.title}>{c.title}</span>
-                    <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
-                  </button>
+                  <div key={c.id} className={`conv-item ${c.id === active.id ? 'active' : ''}`}>
+                    {editing?.id === c.id ? (
+                      <form className="conv-rename" onSubmit={(e) => { e.preventDefault(); saveRename() }}>
+                        <input
+                          value={editing.name}
+                          aria-label="Chat name"
+                          maxLength={255}
+                          autoFocus
+                          onChange={(e) => { const name = e.target.value; setEditing({ id: c.id, name }); queueRename(c.id, name) }}
+                          onBlur={() => saveRename()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') { e.preventDefault(); saveRename() }
+                            if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
+                          }}
+                        />
+                      </form>
+                    ) : (
+                      <button type="button" className="conv-open" onClick={openChat}>
+                        <span className={`conv-status ${status}`} title={STATUS_TIP[status]} aria-label={STATUS_TIP[status]} />
+                        <span className="title" title={c.title}>{c.title}</span>
+                      </button>
+                    )}
+                    {editing?.id !== c.id && (
+                      <>
+                        <button type="button" className="rename" title="Rename" aria-label={`Rename ${c.title}`} onClick={() => { renameOriginal.current = c.title || ''; setEditing({ id: c.id, name: c.title || '' }) }}>✎</button>
+                        <button type="button" className="del" title="Delete" aria-label={`Delete ${c.title}`} onClick={() => deleteChat(c.id)}>✕</button>
+                      </>
+                    )}
+                  </div>
                 )
               })}
             </div>

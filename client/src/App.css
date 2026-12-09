@@ -50,7 +50,10 @@
   display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-radius: 10px; cursor: pointer;
   font-size: 14px; color: var(--muted); border: none; background: none; width: 100%; text-align: left;
 }
+.conv-open { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
 .conv-item .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-rename { flex: 1 1 auto; min-width: 0; }
+.conv-rename input { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 500; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 .conv-status { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .conv-status.running { background: var(--ok); }
 .conv-status.attention { background: #e08a2c; }
@@ -58,9 +61,10 @@
 .conv-status.idle { background: var(--muted); opacity: .55; }
 .conv-item:hover { background: var(--surface); color: var(--text); }
 .conv-item.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-.conv-item .del { flex: 0 0 auto; margin-left: auto; opacity: 0; font-size: 12px; padding: 2px 4px; border-radius: 4px; }
-.conv-item:hover .del { opacity: .7; }
-.conv-item .del:hover { opacity: 1; background: var(--accent-soft); }
+.conv-item .rename, .conv-item .del { flex: 0 0 auto; opacity: 0; font-size: 12px; line-height: 1; padding: 2px 4px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
+.conv-item:hover .rename, .conv-item:hover .del, .conv-item:focus-within .rename, .conv-item:focus-within .del, .conv-item.active .rename, .conv-item.active .del { opacity: .7; }
+.conv-item .rename:hover, .conv-item .del:hover { opacity: 1; background: var(--accent-soft); }
+@media (hover: none) { .conv-item .rename, .conv-item .del { opacity: .7; } }
 .sidebar-footer { padding: 10px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
 
 /* ---------- Main ---------- */
