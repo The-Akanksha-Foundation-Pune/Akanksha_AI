@@ -66,6 +66,8 @@ npm run migrate --prefix server   # apply pending migrations to the AI database
 - Production is planned under a sub-path: the client is built with `VITE_BASE_PATH=/akanksha-ai/` (`vite.config.js` `base`), `client/src/main.jsx` prefixes every `/api/...` fetch with it, and Express serves `client/dist` when `SERVE_CLIENT=1`. Keep writing API calls as `fetch('/api/...')`; a link or `window.open` to the API must use `import.meta.env.BASE_URL` itself.
 - The deploy runs `npm run migrate` on the server. A new migration therefore reaches production with the merge that carries it; keep migrations additive so a rollback to the previous commit still works.
 - The smoke test with `SMOKE_SIGNIN=1` creates a user row; that is for CI's throwaway database only.
+- **The deploy is live** (seen 9 Dec 2026, when pull request 43 was merged): `DEPLOY_ENABLED` is `true`, the runner deploys every push to `main` to https://tether.akanksha.org/akanksha-ai/ (PM2 app `akanksha-ai`, port 5080), and production uses the same AI database as the laptop's `.env`, so a migration applied from the laptop is already there when the deploy runs. Merging to `main` is therefore a production release.
+- **One restart per deploy, not two** (user request, 9 Dec 2026): the runner ends every process that carries the job's `RUNNER_TRACKING_ID` when the job finishes, and `pm2 restart --update-env` was handing that variable to the app, so each deploy was followed by a second restart after the health checks had passed (PM2 showed 84 restarts for Prism against 3 to 35 for the other apps). `deploy/deploy.sh` now blanks the variable before it calls PM2. Not yet seen working: the proof is the next deploy's log having no "Terminate orphan process" line for the app.
 
 ## Auth and roles
 
