@@ -5,7 +5,8 @@ import { MESSAGE_ACTIONS, MESSAGE_BLOCKS } from './modules/index.jsx'
 import StepsBlock from './modules/steps.jsx'
 import { fetchMe, logout, SignIn, UserChip } from './modules/auth.jsx'
 import AdminPage from './modules/admin.jsx'
-import PreferencesPanel from './modules/preferences.jsx'
+import UserSettings from './modules/userSettings.jsx'
+import Icon from './modules/icons.jsx'
 import PrismMark from './modules/PrismMark.jsx'
 import Guide from './modules/guide.jsx'
 import IntroFilm, { shownThisVisit, markShownThisVisit } from './modules/intro.jsx'
@@ -82,6 +83,7 @@ function writeSeen(userId, map) {
 }
 
 // The chat that was open, per person, so a refresh comes back to it instead of a new chat (user request, 9 Dec 2026).
+const SETTINGS_TAB_KEY = 'akanksha_ai_settings_tab'
 const ACTIVE_KEY = 'akanksha_ai_active_chat'
 function readActive(userId) {
   try { const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}'); return typeof all[userId] === 'string' ? all[userId] : null } catch { return null }
@@ -152,7 +154,7 @@ export default function App() {
 function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [adminOpen, setAdminOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
-  const [prefsOpen, setPrefsOpen] = useState(false)
+  const [settings, setSettings] = useState(null) // the Settings page behind the gear: null, or the id of the section that is open
   const [boardOpen, setBoardOpen] = useState(false) // the team board of pinned answers
   const [artifactsOpen, setArtifactsOpen] = useState(false) // pages made from answers
   const [filesOpen, setFilesOpen] = useState(false) // My Files: downloads kept for this person
@@ -258,8 +260,24 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     return () => { live = false }
   }, [active?.id, active?.messages?.length, filesOpen])
 
+  // Settings (user request, 9 Dec 2026: one place behind a gear for what a person sets for themselves).
+  // `tab` opens one section, as the Team board's "Manage groups" does; without it, the section last looked at.
+  const openSettings = (tab) => {
+    let last = null
+    try { last = localStorage.getItem(SETTINGS_TAB_KEY) } catch { /* the first section */ }
+    setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false)
+    setSettings(tab || last || 'preferences')
+    loadQuota(); loadCredits()
+  }
+  const showSettingsTab = (tab) => {
+    try { localStorage.setItem(SETTINGS_TAB_KEY, tab) } catch { /* not remembered */ }
+    setSettings(tab)
+  }
+  const toggleSettings = () => (settings ? setSettings(null) : openSettings())
+
   const openChat = (id) => {
     if (!id) return
+    setSettings(null)
     setFilesOpen(false)
     setGuideOpen(false)
     setBoardOpen(false)
@@ -449,7 +467,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
     const order = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'Older']
     return groups.sort((a, b) => order.indexOf(a.heading) - order.indexOf(b.heading))
   }, [conversations, chatSearch, activeId])
-  const chatOpen = !adminOpen && !guideOpen && !boardOpen && !filesOpen && !artifactsOpen
+  const chatOpen = !settings && !adminOpen && !guideOpen && !boardOpen && !filesOpen && !artifactsOpen
   // Opening a chat clears its unread mark once the latest reply is finished. A reply still being written stays unread if you leave.
   useEffect(() => {
     if (!chatOpen) return undefined
@@ -643,11 +661,11 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           <div className="brand"><PrismMark size={34} mode={streaming ? 'loop' : 'once'} />Prism</div>
           <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">‹</button>
         </div>
-        <button className="new-chat" onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); createChat() }}>＋ New chat</button>
-        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setGuideOpen(true) }}>What can I ask?</button>
-        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setFilesOpen(false); setArtifactsOpen(false); setBoardOpen(true) }}>Team board</button>
-        <button type="button" className={`guide-link ${filesOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setArtifactsOpen(false); setFilesOpen(true) }}>My Files</button>
-        <button type="button" className={`guide-link ${artifactsOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(true) }}>Artifacts</button>
+        <button className="new-chat" onClick={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); createChat() }}>＋ New chat</button>
+        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setGuideOpen(true) }}>What can I ask?</button>
+        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setFilesOpen(false); setArtifactsOpen(false); setBoardOpen(true) }}>Team board</button>
+        <button type="button" className={`guide-link ${filesOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setArtifactsOpen(false); setFilesOpen(true) }}>My Files</button>
+        <button type="button" className={`guide-link ${artifactsOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(true) }}>Artifacts</button>
 
         <div className="conv-search">
           <input type="search" placeholder="Search chats" aria-label="Search chats" value={chatSearch} onChange={(e) => setChatSearch(e.target.value)} />
@@ -662,7 +680,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
                   <button
                     key={c.id}
                     className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-                    onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }}
+                    onClick={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }}
                   >
                     <span className={`conv-status ${status}`} title={STATUS_TIP[status]} aria-label={STATUS_TIP[status]} />
                     <span className="title" title={c.title}>{c.title}</span>
@@ -676,7 +694,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
         </div>
 
         <div className="sidebar-user">
-          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
+          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} settingsOpen={!!settings} onSettings={toggleSettings} />
         </div>
       </aside>
 
@@ -685,7 +703,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           {!sidebarOpen && (
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>
           )}
-          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : filesOpen ? 'My Files' : artifactsOpen ? 'Artifacts' : active.title}</div>
+          <div className="topbar-title">{settings ? 'Settings' : adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : filesOpen ? 'My Files' : artifactsOpen ? 'Artifacts' : active.title}</div>
           {!adminOpen && (
             <span className="db-picker" title={canPickDb ? 'Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.' : 'The database is picked automatically for each question.'}>
               <select
@@ -719,6 +737,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
             : <div className="model-pill" title={modelId}>{MODEL_LABELS[modelId] || modelId || "Model"}</div>)}
           {chatOpen && <ShareChatButton conversation={active} />}
           <ThemeSwitch />
+          <button type="button" className={`icon-btn gear-btn ${settings ? 'on' : ''}`} onClick={toggleSettings} aria-pressed={!!settings} aria-label="Settings" title={settings ? 'Close settings' : 'Settings: your preferences, theme, groups and account'}><Icon name="gear" /></button>
           <OnlinePeople />
           {tetherUrl && <a className="action-btn tether-back" href={tetherUrl} title="Return to the Tether home page">← Back to Tether</a>}
         </header>
@@ -728,8 +747,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           const close = () => updateConversation(active.id, (c) => ({ ...c, messages: c.messages.map((x) => (x.id === last.id ? { ...x, clarify: { ...x.clarify, open: false } } : x)) }))
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
-        {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage user={user} onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
+        {settings ? <UserSettings user={user} tab={settings} onTab={showSettingsTab} quota={quota} credits={credits} databases={databases} onWatchFilm={onWatchFilm} onLogout={onLogout} /> : adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onGroups={() => openSettings('groups')} onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
 
         <div className="chat-scroll">
         <section

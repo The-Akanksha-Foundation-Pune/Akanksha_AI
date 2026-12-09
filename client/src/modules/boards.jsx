@@ -6,7 +6,6 @@ import { Avatar } from './auth.jsx'
 import { CoverageStrip } from './coverage.jsx'
 import ExpandableTable from './expandTable.jsx'
 import SharePicker from './share.jsx'
-import GroupsManager from './groups.jsx'
 
 // Team board (user request, 29 Nov 2026). PinAction is the button under an answer; BoardPage lists what
 // people have pinned. The server only returns pins whose data the viewer may see. "Ask again" sends the
@@ -221,7 +220,7 @@ function SharedChatView({ id, onBack, onAsk }) {
   )
 }
 
-export default function BoardPage({ user, onAsk, onClose }) {
+export default function BoardPage({ onGroups, onAsk, onClose }) {
   const [pins, setPins] = useState(null)
   const [chats, setChats] = useState(null)
   const [groups, setGroups] = useState([])
@@ -229,7 +228,7 @@ export default function BoardPage({ user, onAsk, onClose }) {
   const [error, setError] = useState('')
   const [tab, setTab] = useState('answers')
   const [filter, setFilter] = useState('any') // 'any' | 'all' (shared with everyone) | a group id
-  const [view, setView] = useState('board') // 'board' | 'groups' | { chat: id }
+  const [view, setView] = useState('board') // 'board' | { chat: id }
   const load = useCallback(() => {
     fetch('/api/modules/boards').then(async (r) => {
       const d = await r.json().catch(() => ({}))
@@ -245,7 +244,6 @@ export default function BoardPage({ user, onAsk, onClose }) {
   // A group that was removed while its chip was chosen
   useEffect(() => { if (typeof filter === 'number' && !groups.some((g) => g.id === filter)) setFilter('any') }, [groups, filter])
 
-  if (view === 'groups') return <div className="guide-page board-page"><GroupsManager me={user?.id} onBack={() => { setView('board'); load() }} /></div>
   if (view?.chat) return <div className="guide-page board-page"><SharedChatView id={view.chat} onBack={() => setView('board')} onAsk={onAsk} /></div>
 
   const fits = (x) => filter === 'any' || (filter === 'all' ? x.audience?.kind !== 'group' : x.audience?.kind === 'group' && x.audience.id === filter)
@@ -259,7 +257,8 @@ export default function BoardPage({ user, onAsk, onClose }) {
           <p className="guide-lead">Answers and chats that colleagues chose to share, with everyone or with one group. Each answer shows what the records said on the day it was shared; use Ask again for today's figures. You only see what comes from data you have access to.</p>
         </div>
         <div className="guide-head-actions">
-          {groupsOn && <button type="button" className="action-btn" onClick={() => setView('groups')}>Groups</button>}
+          {/* Groups are made and changed in Settings > Groups (the gear); this opens that section. */}
+          {groupsOn && onGroups && <button type="button" className="action-btn" onClick={onGroups}>Manage groups</button>}
           <button type="button" className="action-btn" onClick={onClose}>Back to chat</button>
         </div>
       </div>

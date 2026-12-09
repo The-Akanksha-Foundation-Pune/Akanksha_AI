@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import PrismMark from './PrismMark.jsx'
+import Icon from './icons.jsx'
 
 export async function fetchMe() {
   const r = await fetch('/api/modules/auth/me')
@@ -99,7 +100,7 @@ export function Avatar({ user }) {
   return <span className="avatar initials" aria-hidden="true">{initials}</span>
 }
 
-export function UserChip({ user, quota, credits, onLogout, onAdmin, adminOpen, onPreferences }) {
+export function UserChip({ user, quota, credits, onLogout, onAdmin, adminOpen, onSettings, settingsOpen }) {
   const low = quota && ((quota.remaining.day != null && quota.remaining.day <= 3) || (quota.remaining.hour != null && quota.remaining.hour <= 2))
   return (
     <div className="user-chip">
@@ -115,7 +116,8 @@ export function UserChip({ user, quota, credits, onLogout, onAdmin, adminOpen, o
         </div>
       )}
       <div className="user-line user-links">
-        <button type="button" className="link-btn" onClick={onPreferences}>Preferences</button>
+        {/* One place for what a person sets for themselves (user request, 9 Dec 2026): preferences, theme, groups, account. */}
+        <button type="button" className={`link-btn with-icon ${settingsOpen ? 'on' : ''}`} onClick={onSettings}><Icon name="gear" />{settingsOpen ? 'Back to chat' : 'Settings'}</button>
         {user.role === 'admin' && <button type="button" className={`link-btn ${adminOpen ? 'on' : ''}`} onClick={onAdmin}>{adminOpen ? 'Back to chat' : 'Admin'}</button>}
         <button type="button" className="link-btn" onClick={onLogout}>Sign out</button>
       </div>
