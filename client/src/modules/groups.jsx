@@ -1,5 +1,6 @@
 // Groups of colleagues (user request, 9 Dec 2026): made here, then chosen in the "Share with" picker so an
-// answer or a whole chat goes to that group only. Opened from the Team board. Server: modules/groups.
+// answer or a whole chat goes to that group only. Shown in Settings > Groups (userSettings.jsx), which passes
+// `plain` because that page has its own heading. Server: modules/groups.
 import { useEffect, useState } from 'react'
 import { Avatar } from './auth.jsx'
 
@@ -68,7 +69,7 @@ function GroupCard({ group, me, people, onChanged, onError }) {
   )
 }
 
-export default function GroupsManager({ me, onBack, onChanged }) {
+export default function GroupsManager({ me, onBack, onChanged, plain }) {
   const [groups, setGroups] = useState(null)
   const [people, setPeople] = useState([])
   const [error, setError] = useState('')
@@ -91,13 +92,15 @@ export default function GroupsManager({ me, onBack, onChanged }) {
   }
   return (
     <>
-      <div className="guide-head">
-        <div>
-          <h1>Groups</h1>
-          <p className="guide-lead">A group is a set of colleagues you choose. When you share an answer or a chat, you can send it to one group instead of everyone. A group never lets anyone see data they do not already have access to.</p>
+      {!plain && (
+        <div className="guide-head">
+          <div>
+            <h1>Groups</h1>
+            <p className="guide-lead">A group is a set of colleagues you choose. When you share an answer or a chat, you can send it to one group instead of everyone. A group never lets anyone see data they do not already have access to.</p>
+          </div>
+          {onBack && <button type="button" className="action-btn" onClick={onBack}>Back</button>}
         </div>
-        <button type="button" className="action-btn" onClick={onBack}>Back to the board</button>
-      </div>
+      )}
       <form className="group-new guide-card wide" onSubmit={create}>
         <label htmlFor="group-new-name">New group</label>
         <input id="group-new-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="For example: Pune school leaders" />

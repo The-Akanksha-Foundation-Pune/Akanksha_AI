@@ -6,7 +6,7 @@ import { Avatar } from './auth.jsx'
 // opens the full list. Clicking a face opens a conversation with that person. There is no socket: the app
 // reports in every BEAT_MS and an open conversation checks for new messages every CHAT_MS.
 //
-// Groups (user request, 9 Dec 2026): the groups a person made or was added to on the Team board are listed
+// Groups (user request, 9 Dec 2026): the groups a person made or was added to in Settings > Groups are listed
 // at the top of the chat list, and a group's conversation is the same panel with the sender's name on each
 // message. A conversation is named by { id, group }: a person's id and a group's id can be the same number.
 const MAX_FACES = 5
@@ -326,7 +326,7 @@ function Conversation({ id, group, online, onBack, onClose, onRead }) {
       </header>
       <div className="people-messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
         {more && <button type="button" className="link-btn people-older" onClick={older}>Show earlier messages</button>}
-        {messages && messages.length === 0 && <div className="muted small people-empty">{group ? (others.length ? 'No messages yet. Say hello to the group.' : 'No messages yet. You are the only person in this group; add colleagues on the Team board.') : `No messages yet. Say hello to ${firstName || 'them'}.`}</div>}
+        {messages && messages.length === 0 && <div className="muted small people-empty">{group ? (others.length ? 'No messages yet. Say hello to the group.' : 'No messages yet. You are the only person in this group; add colleagues in Settings (the gear), under Groups.') : `No messages yet. Say hello to ${firstName || 'them'}.`}</div>}
         {list.map((m, i) => {
           const d = dayOf(m.at), showDay = i === 0 || dayOf(list[i - 1].at) !== d
           // In a group, say who wrote: once at the start of each run of that person's messages.

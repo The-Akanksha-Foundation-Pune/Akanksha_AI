@@ -1,6 +1,6 @@
 // "Share with" picker (user request, 9 Dec 2026): Everyone, or one of the person's groups. Used by the pin
 // button under an answer and by the Share button in the chat header (boards.jsx). It only chooses; the caller
-// does the sharing. Groups are made and changed on the Team board (groups.jsx).
+// does the sharing. Groups are made and changed in Settings > Groups (groups.jsx).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export default function SharePicker({ title, currentName, onPick, onStop, stopLabel, onClose, up }) {
@@ -46,7 +46,7 @@ export default function SharePicker({ title, currentName, onPick, onStop, stopLa
         </button>
       ))}
       {onStop && <button type="button" role="menuitem" className="share-opt danger" onClick={onStop}><span>{stopLabel}</span></button>}
-      {!off && groups && <div className="share-pop-note">{groups.length ? 'Make or change groups on the Team board.' : 'You are in no group yet. Make one on the Team board, under Groups.'}</div>}
+      {!off && groups && <div className="share-pop-note">{groups.length ? 'Make or change groups in Settings (the gear), under Groups.' : 'You are in no group yet. Make one in Settings (the gear), under Groups.'}</div>}
     </div>
   )
 }
