@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import ExportPanel from './exportPanel.jsx'
+import Icon from './icons.jsx'
+import { downloadStoredFile } from './files.jsx'
 
 // Export downloads, made only when a button here is clicked (the model never creates files). For slides the
 // server reads the answer in its context and picks the look itself (plan.js); suggestDeckTheme below is only the
@@ -28,10 +30,13 @@ export function suggestDeckTheme({ title = '', question = '', markdown = '', dat
 
 export const savedTheme = () => 'prism' // kept for older imports; content pick is used instead
 
-// Buttons under every finished answer. Each opens the panel (exportPanel.jsx) that shows the file before it is saved;
-// Download and the Redesign chat are in the panel.
-export default function ExportAction({ conversation, message, database, modelLabel }) {
+// Buttons under every finished answer (icons, user request 9 Dec 2026). Each opens the panel (exportPanel.jsx) that
+// shows the file before it is saved; Download and the Redesign chat are in the panel. A download from the panel is
+// kept in My Files like before, and listed under the answer.
+export default function ExportAction({ conversation, message, database, modelLabel, onMessageChange }) {
   const [open, setOpen] = useState(null) // { kind, source }
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
 
   const ctx = () => {
     const idx = conversation.messages.findIndex((m) => m.id === message.id)
@@ -51,16 +56,41 @@ export default function ExportAction({ conversation, message, database, modelLab
     }
   }
   const show = (kind) => setOpen({ kind, source: ctx() })
+  const kept = (file) => {
+    onMessageChange?.({ files: [file, ...(message.files || []).filter((f) => !(f.format === file.format && (f.variant || '') === (file.variant || '')))] })
+    setSaved(file.name || 'Saved to My Files')
+  }
+
+  // Icon buttons: the name is in the hover label and for screen readers, not on the button.
+  const FILES = [
+    { kind: 'docx', icon: 'word', label: 'Word / Docs', title: 'Word document: see it, change it, download it (also opens in Google Docs)' },
+    { kind: 'xlsx', icon: 'excel', label: 'Excel / Sheets', title: 'Spreadsheet: see it, then download (also opens in Google Sheets)' },
+    { kind: 'pptx', icon: 'slides', label: 'Slides', title: 'Slides: Prism reads the answer and plans a short deck; see it, change it, download it' },
+    { kind: 'page', icon: 'page', label: 'Web page', title: 'Web page: Prism designs a page from the answer and keeps it in Artifacts' },
+    { kind: 'pdf', icon: 'pdf', label: 'PDF', title: 'PDF: see it, change it, download it' },
+  ]
 
   return (
     <>
-      <button type="button" className="action-btn" onClick={() => show('docx')} title="See it as a Word document, change it, then download — also opens in Google Docs">⬇ Word / Docs</button>
-      <button type="button" className="action-btn" onClick={() => show('xlsx')} title="See it as a spreadsheet, then download — also opens in Google Sheets">⬇ Excel / Sheets</button>
-      <button type="button" className="action-btn" onClick={() => show('pptx')} title="Reads this answer and makes a short deck in a look that fits its subject — see it, change it, then download">⬇ Download as slides</button>
-      <button type="button" className="action-btn" onClick={() => show('page')} title="Reads this answer, designs a small web page from it and keeps it in Artifacts — a snapshot, not live data">▤ Open as page</button>
-      <button type="button" className="action-btn" onClick={() => show('page')} title="Make this answer one web page (.html) that opens in any browser">⬇ Page</button>
-      <button type="button" className="action-btn" onClick={() => show('pdf')} title="See it as a PDF, then download">⬇ PDF</button>
-      {open && <ExportPanel kind={open.kind} source={open.source} onClose={() => setOpen(null)} />}
+      <span className="action-group" role="group" aria-label="Make a file from this answer">
+        {FILES.map((f) => (
+          <button key={f.kind} type="button" className="action-btn icon tip" onClick={() => show(f.kind)} aria-label={f.title} data-tip={f.label}>
+            <Icon name={f.icon} />
+          </button>
+        ))}
+      </span>
+      {error && <span className="error-text small">{error}</span>}
+      {saved && <span className="cached-note">Saved to My Files as {saved}.</span>}
+      {(message.files || []).length > 0 && (
+        <span className="answer-files">
+          {(message.files || []).map((f) => (
+            <button key={f.id} type="button" className="action-btn" title="Download the copy kept in My Files" onClick={() => downloadStoredFile(f.id, f.name).catch((err) => setError(err.message))}>
+              {f.name || f.format}
+            </button>
+          ))}
+        </span>
+      )}
+      {open && <ExportPanel kind={open.kind} source={open.source} onClose={() => setOpen(null)} onKept={kept} />}
     </>
   )
 }

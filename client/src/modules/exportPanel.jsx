@@ -34,7 +34,16 @@ async function postBlob(url, body) {
     throw new Error(e.error || `Could not make the file (${res.status})`)
   }
   const name = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
-  return { blob: await res.blob(), name }
+  // a download the server kept in My Files (files module) says so in these headers
+  const keptId = res.headers.get('X-Prism-File-Id')
+  const kept = keptId ? {
+    id: keptId,
+    name: decodeURIComponent(res.headers.get('X-Prism-File-Name') || ''),
+    format: res.headers.get('X-Prism-File-Format') || '',
+    variant: res.headers.get('X-Prism-File-Variant') || '',
+    status: 'downloaded',
+  } : null
+  return { blob: await res.blob(), name, kept }
 }
 
 function saveBlob(blob, name) {
@@ -60,6 +69,8 @@ async function shrinkPhoto(file) {
   return { data: canvas.toDataURL('image/jpeg', 0.82), w, h }
 }
 const captionFromName = (name) => String(name).replace(/\.[a-z0-9]+$/i, '').replace(/^(img|dsc|pxl|photo)[_-]?\d*[_-]?/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+
+const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
 
 const shareLink = (token) => `${window.location.origin}${import.meta.env.BASE_URL}api/modules/export/page/shared/${token}`
 async function copy(text) {
@@ -158,7 +169,7 @@ function SlidePreview({ slides, colors, pictures = [] }) {
  * messageId, conversationId}); null for a stored page opened from Artifacts (no Redesign then). initialPage: a page
  * already made ({html, name, id, shared}).
  */
-export default function ExportPanel({ kind, source, initialPage, onClose }) {
+export default function ExportPanel({ kind, source, initialPage, onClose, onKept }) {
   const [view, setView] = useState(initialPage ? { page: initialPage } : null)
   const [doc, setDoc] = useState(source ? { markdown: source.markdown } : {}) // what the file is made from
   const [loading, setLoading] = useState(!initialPage)
@@ -198,7 +209,7 @@ export default function ExportPanel({ kind, source, initialPage, onClose }) {
         const r = await postJson('/api/modules/export/xlsx', { ...base, markdown: state.markdown, preview: true })
         setView({ sheets: r.sheets })
       } else if (kind === 'pdf') {
-        const { blob, name } = await postBlob('/api/modules/export/pdf', { ...base, markdown: state.markdown })
+        const { blob, name } = await postBlob('/api/modules/export/pdf', { ...base, markdown: state.markdown, preview: true }) // a preview is not kept in My Files
         if (pdfUrl.current) URL.revokeObjectURL(pdfUrl.current)
         pdfUrl.current = URL.createObjectURL(blob)
         setView({ pdf: pdfUrl.current, blob, name })
@@ -227,12 +238,12 @@ export default function ExportPanel({ kind, source, initialPage, onClose }) {
     try {
       if (kind === 'page') {
         saveBlob(new Blob([view.page.html], { type: 'text/html' }), view.page.name || 'prism_page.html')
-      } else if (kind === 'pdf' && view?.blob) {
-        saveBlob(view.blob, view.name || 'prism_answer.pdf')
       } else {
-        const body = kind === 'pptx' ? { ...base, plan: doc.plan, pictures: sendPics() } : { ...base, markdown: doc.markdown, model: source?.model }
-        const { blob, name } = await postBlob(`/api/modules/export/${kind}`, body)
+        const ids = { ...(isUuid(source?.conversationId) ? { conversationId: source.conversationId } : {}), ...(isUuid(source?.messageId) ? { messageId: source.messageId } : {}) }
+        const body = kind === 'pptx' ? { ...base, ...ids, plan: doc.plan, pictures: sendPics() } : { ...base, ...ids, markdown: doc.markdown, model: source?.model }
+        const { blob, name, kept } = await postBlob(`/api/modules/export/${kind}`, body)
         saveBlob(blob, name || `prism_answer.${EXT[kind]}`)
+        if (kept) { onKept?.(kept); setNote(`Saved to My Files as ${kept.name || 'a copy'}.`) }
       }
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }

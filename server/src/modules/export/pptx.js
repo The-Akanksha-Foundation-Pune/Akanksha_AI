@@ -26,6 +26,7 @@ import pptxgenModule from 'pptxgenjs';
 import { planDeck, validatePlan, THEME_IDS } from './plan.js';
 import { deckColors } from './colors.js';
 import { cleanPictures } from './pictures.js';
+import { keepDownload } from '../files/store.js';
 
 const PptxGenJS = pptxgenModule.default || pptxgenModule; // the package is CommonJS underneath
 
@@ -518,6 +519,7 @@ router.post('/pptx', async (req, res) => {
     const built = await pptx.write({ outputType: 'nodebuffer' });
     // If the motion cannot be added, the plain deck is still a good deck.
     const buffer = await animate(built, motion).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
+    await keepDownload(req, res, { format: 'pptx', variant: plan?.colors ? 'custom' : (Object.hasOwn(THEMES, String(themeName)) ? String(themeName) : 'prism'), title: safeName(title || question), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title || question)}.pptx"`);
     res.send(buffer);

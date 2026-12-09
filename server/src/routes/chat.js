@@ -29,6 +29,7 @@ const BASE_PROMPT = [
   'A greeting, a thank-you, or a question about what you can do is fine: reply briefly and mention the "What can I ask?" guide in the sidebar.',
 ].join('\n');
 
+const EMPTY_ANSWER_NOTE = '[System note: you ended your turn without writing anything. Write the answer for the person now, from the results above. No more queries can run.]';
 const ROUND_LIMIT_NOTE =
   '[System note: the query limit for this question is reached and no more queries can run. Answer now from the results above. ' +
   'Give what the data supports, say plainly what could not be checked and why (for example a query that timed out), and suggest how the user could narrow the question.]';
@@ -174,12 +175,13 @@ router.post('/', async (req, res) => {
     let final;
     let clarify = null; // set when a tool hands the turn back to the user with questions
     let needsBreak = false; // text was streamed in an earlier round; separate it from the next round's text
+    let askedToWrite = false; // the model ended a turn without writing anything and was asked once to write the answer
     for (let round = 0; round <= maxRounds; round++) {
       const t0 = Date.now();
       // The round after the last allowed tool round runs with tools switched off, so every question ends
       // in a written answer instead of stopping mid-investigation.
-      const lastRound = round === maxRounds;
-      if (lastRound && round > 0) {
+      const lastRound = round === maxRounds || askedToWrite;
+      if (lastRound && round > 0 && !askedToWrite) {
         const tail = history[history.length - 1];
         if (Array.isArray(tail?.content)) tail.content.push({ type: 'text', text: ROUND_LIMIT_NOTE });
       }
@@ -207,6 +209,16 @@ router.post('/', async (req, res) => {
       rounds.push({ response: final, latencyMs: Date.now() - t0 });
       await runHook('afterRound', ctx, { round, response: final });
 
+      // The queries ran but the model ended its turn with no text (seen 9 Dec 2026, after a note_coverage call):
+      // ask once more, tools off, so the person is not left with an empty answer.
+      if (final.stop_reason === 'end_turn' && round > 0 && !lastRound && !streamedText.trim() && !ctx.tables?.length) {
+        const tail = history[history.length - 1];
+        if (tail?.role === 'user' && Array.isArray(tail.content)) {
+          tail.content.push({ type: 'text', text: EMPTY_ANSWER_NOTE });
+          askedToWrite = true;
+          continue;
+        }
+      }
       if (final.stop_reason !== 'tool_use') break;
 
       history.push({ role: 'assistant', content: final.content });

@@ -4,6 +4,7 @@ import { Router } from 'express';
 import PDFDocument from 'pdfkit';
 import { marked } from 'marked';
 import { safeFileName } from './mdTables.js';
+import { keepDownload } from '../files/store.js';
 
 const router = Router();
 
@@ -85,7 +86,7 @@ function writeMarkdown(doc, markdown) {
 }
 
 router.post('/pdf', async (req, res) => {
-  const { title, question, markdown } = req.body || {};
+  const { title, question, markdown, preview } = req.body || {};
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
 
   try {
@@ -108,6 +109,8 @@ router.post('/pdf', async (req, res) => {
     doc.end();
 
     const buffer = await done;
+    // the panel's preview is not a download, so it is not kept in My Files
+    if (!preview) await keepDownload(req, res, { format: 'pdf', title: title || 'Prism report', buffer });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFileName(title)}.pdf"`);
     res.send(buffer);

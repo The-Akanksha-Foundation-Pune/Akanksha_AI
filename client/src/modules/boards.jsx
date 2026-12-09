@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import Icon from './icons.jsx'
 import { Avatar } from './auth.jsx'
 import { CoverageStrip } from './coverage.jsx'
 
@@ -23,8 +24,8 @@ export function PinAction({ message, onMessageChange }) {
   }
   return (
     <>
-      <button type="button" className={`action-btn ${message.pinned ? 'on' : ''}`} onClick={pin} disabled={busy || message.pinned} title="Show this question and answer on the team board, where colleagues who can see this data can read it and ask it again">
-        {message.pinned ? 'On the team board' : busy ? 'Pinning…' : 'Pin to team board'}
+      <button type="button" className={`action-btn icon tip ${message.pinned ? 'on' : ''} ${busy ? 'busy' : ''}`} onClick={pin} disabled={busy || message.pinned} aria-label={message.pinned ? 'On the team board' : 'Pin to team board: colleagues who can see this data can read it and ask it again'} data-tip={message.pinned ? 'On the team board' : busy ? 'Pinning…' : 'Pin to team board'}>
+        <Icon name={message.pinned ? 'pinned' : 'pin'} />
       </button>
       {error && <span className="error-text small">{error}</span>}
     </>

@@ -183,6 +183,25 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     - When a follow-up asks whether an earlier answer follows the programme note, re-run with
       these official cut-offs and say what differed from the earlier cut-offs.
 
+- **Assessment results and absent students.** In the assessment marks (`full_assessment_data` and
+  `student_full_assessment_data` in `AFDW`: BOY, MOY, EOY), a student who was absent
+  (`present_absent` = 'A') has a row with 0 marks. Counting those rows pulls every average,
+  percentage and ranking down, so the person has to choose.
+  - Before answering any question about assessment scores (average, percentage, pass rate, ranking,
+    comparison between schools, grades, subjects, rounds or years), ask in the `ask_user` dialog:
+    "Include or exclude absent students?" with the options "Exclude absent students" (first) and
+    "Include absent students (counted as 0)". These options are not data: leave `options_sql` empty.
+  - Ask it every time, in the same `ask_user` call as any other missing detail (year, subject). It
+    counts as one of the three questions; if four things are missing, this one stays and the least
+    important other detail is left to your judgement.
+  - Do not ask when the person has already said it in the question or chosen it earlier in the same
+    chat, or when the question is not about scores (how many students sat an assessment, how many
+    were absent, which schools have entered marks).
+  - To exclude: `present_absent IS NULL OR present_absent <> 'A'`. To include: no filter on it.
+  - In the answer, say in one line which was used and how many absent students that covers.
+  - This does not apply to RAZ, where absent children are always left out (rule above), nor to daily
+    attendance questions, where absence is the thing being measured.
+
 - **Employees, staff and attrition.** Any question about employees or staff (headcount, who works
   where, joiners, leavers, attrition, retention, tenure, probation, reporting lines) is answered
   from the `historical_employees` table in the `AFDW` database, and only from it. This is the same
@@ -213,7 +232,27 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     its start and its end. Always state the exact period you used.
   - Never use `qandle_users` (two test rows), nor the employee tables in `tether_forms`, `Finance`,
     `fams_mysql_dev` or `consultant_mgmt`. If the database in use is not `AFDW`, ask the person to
-    ask again in a new chat.
+    ask again in a new chat. The one exception is the helpdesk rule below.
+
+- **Helpdesk tickets and the staff who raised them.** A question about helpdesk tickets is answered
+  from the `IT_helpdesk` database, including when it also asks about the people who raised them:
+  school staff or central staff, which school, department, designation or kind of role. Such a
+  question stays on `IT_helpdesk` even when the person names `historical_employees` or `AFDW`.
+  - Most ticket questions (status, category, turnaround, SLA, city) need only the helpdesk tables.
+    Bring in the staff list only when the question asks who the raisers are.
+  - When it does, join `tickets` to `AFDW.historical_employees` on the work email. The two sides are
+    stored differently, so write the join as
+    `LOWER(TRIM(t.work_email)) COLLATE utf8mb4_0900_ai_ci = LOWER(TRIM(e.work_email))`.
+  - **Central staff** are the people whose `school_acronym` is `Central Team` or `Developer`.
+    **School staff** are everyone with any other `school_acronym`, which is their school. A ticket
+    whose email matches nobody in the staff list is shown as "not in the staff list", never added
+    to either group.
+  - Count former staff too: do not filter on `relieving_date`, because a person who has left may
+    still have raised tickets.
+  - Do not use `school_admin_assignment` for this split. It lists school administrators only, so
+    teachers, counsellors and other school staff would be missed.
+  - `historical_employees` is the only `AFDW` table that can be read from `IT_helpdesk`. For a
+    question that is only about staff, with no tickets in it, follow the staff rule above.
 
 - **Visits.** Any question about visits (IT visits, school visits by the technology team, who
   visited which school and when, what was found on a visit, schools not visited for a while) is
