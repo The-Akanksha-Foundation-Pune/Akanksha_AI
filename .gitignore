@@ -6,6 +6,9 @@ dist/
 .DS_Store
 *.log
 
+# Files Prism keeps for My Files (the bytes; the list is in the AI database)
+server/data/
+
 # Client builds made on the server by deploy/deploy.sh
 dist.next/
 dist.prev/

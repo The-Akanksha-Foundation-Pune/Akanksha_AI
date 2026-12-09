@@ -23,6 +23,7 @@ import { Router } from 'express';
 import { marked } from 'marked';
 import JSZip from 'jszip';
 import pptxgenModule from 'pptxgenjs';
+import { keepDownload } from '../files/store.js';
 
 const PptxGenJS = pptxgenModule.default || pptxgenModule; // the package is CommonJS underneath
 
@@ -216,7 +217,8 @@ router.post('/pptx', async (req, res) => {
   const { title, question, markdown, coverage, theme } = req.body || {};
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
   // an unknown or missing theme name gets the default look
-  const T = Object.hasOwn(THEMES, String(theme)) ? THEMES[theme] : THEMES.prism;
+  const themeId = Object.hasOwn(THEMES, String(theme)) ? String(theme) : 'prism';
+  const T = THEMES[themeId];
   const { INK, MUTED, ACCENT, SOFT, PALE, LINE, MINT, DIM, FAINT, BEAM } = T;
   const BARS = T.BARS.map((color, i) => [color, BAR_HEIGHTS[i]]); // colour, height
 
@@ -441,6 +443,7 @@ router.post('/pptx', async (req, res) => {
     const built = await pptx.write({ outputType: 'nodebuffer' });
     // If the motion cannot be added, the plain deck is still a good deck.
     const buffer = await animate(built, plan).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
+    await keepDownload(req, res, { format: 'pptx', variant: themeId, title: safeName(title || question), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title || question)}.pptx"`);
     res.send(buffer);

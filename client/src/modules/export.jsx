@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Icon from './icons.jsx'
+import { downloadStoredFile } from './files.jsx'
 
 // Export downloads. Slide colour themes still exist server-side (pptx.js THEMES); the app picks one
 // from the answer content — no manual theme menu. Ids must stay in step with server THEMES.
@@ -27,6 +28,8 @@ export function suggestDeckTheme({ title = '', question = '', markdown = '', dat
 
 export const savedTheme = () => 'prism' // kept for older imports; content pick is used instead
 
+const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
+
 // Shared by the under-answer buttons and the create_* file cards.
 export async function downloadExport({
   kind = 'docx',
@@ -37,19 +40,33 @@ export async function downloadExport({
   database,
   model,
   theme,
+  conversationId,
+  messageId,
 }) {
   const deckTheme = theme || suggestDeckTheme({ title, question, markdown, database })
   const res = await fetch(`/api/modules/export/${kind}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(kind === 'pptx'
-      ? { title, question, markdown, coverage, theme: deckTheme }
-      : { title, question, markdown, database, model }),
+    body: JSON.stringify({
+      ...(kind === 'pptx'
+        ? { title, question, markdown, coverage, theme: deckTheme }
+        : { title, question, markdown, database, model }),
+      ...(isUuid(conversationId) ? { conversationId } : {}),
+      ...(isUuid(messageId) ? { messageId } : {}),
+    }),
   })
   if (!res.ok) {
     const e = await res.json().catch(() => ({}))
     throw new Error(e.error || `Export failed (${res.status})`)
   }
+  const keptId = res.headers.get('X-Prism-File-Id')
+  const file = keptId ? {
+    id: keptId,
+    name: decodeURIComponent(res.headers.get('X-Prism-File-Name') || ''),
+    format: res.headers.get('X-Prism-File-Format') || kind,
+    variant: res.headers.get('X-Prism-File-Variant') || (kind === 'pptx' ? deckTheme : ''),
+    status: 'downloaded',
+  } : null
   const blob = await res.blob()
   const fallbackExt = { docx: 'docx', pptx: 'pptx', xlsx: 'xlsx', pdf: 'pdf' }[kind] || kind
   const name = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || `report.${fallbackExt}`
@@ -57,13 +74,14 @@ export async function downloadExport({
   const link = Object.assign(document.createElement('a'), { href: url, download: name })
   document.body.appendChild(link); link.click(); link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
-  return deckTheme
+  return { deckTheme, file }
 }
 
 // Download buttons under every finished answer.
-export default function ExportAction({ conversation, message, database, modelLabel }) {
+export default function ExportAction({ conversation, message, database, modelLabel, onMessageChange }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
 
   const ctx = () => {
     const idx = conversation.messages.findIndex((m) => m.id === message.id)
@@ -75,13 +93,19 @@ export default function ExportAction({ conversation, message, database, modelLab
       coverage: message.extras?.coverage,
       database,
       model: modelLabel,
+      conversationId: conversation?.id,
+      messageId: message?.id,
     }
   }
 
   const download = async (kind = 'docx') => {
     setBusy(kind); setError('')
     try {
-      await downloadExport({ kind, ...ctx() })
+      const { file } = await downloadExport({ kind, ...ctx() })
+      if (file) {
+        onMessageChange?.({ files: [file, ...(message.files || []).filter((f) => !(f.format === file.format && (f.variant || '') === (file.variant || '')))] })
+        setSaved(file.name || 'Saved to My Files')
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -110,6 +134,16 @@ export default function ExportAction({ conversation, message, database, modelLab
         ))}
       </span>
       {error && <span className="error-text small">{error}</span>}
+      {saved && <span className="cached-note">Saved to My Files as {saved}.</span>}
+      {(message.files || []).length > 0 && (
+        <span className="answer-files">
+          {(message.files || []).map((f) => (
+            <button key={f.id} type="button" className="action-btn" title="Download the copy kept in My Files" onClick={() => downloadStoredFile(f.id, f.name).catch((err) => setError(err.message))}>
+              {f.name || f.format}
+            </button>
+          ))}
+        </span>
+      )}
     </>
   )
 }

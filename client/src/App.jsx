@@ -15,6 +15,7 @@ import PromptFooter from './modules/promptFooter.jsx'
 import ClarifyDialog, { isClarifyReply } from './modules/clarify.jsx'
 import BoardPage from './modules/boards.jsx'
 import VoiceButton from './modules/voice.jsx'
+import FilesPage from './modules/files.jsx'
 import './App.css'
 
 const STORAGE_KEY = 'akanksha_ai_conversations'
@@ -44,12 +45,6 @@ async function fetchConversations() {
   if (!r.ok) return []
   const d = await r.json()
   return (d.conversations || []).map((c) => ({ id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined, messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at }))
-}
-
-async function fetchMessages(id) {
-  const r = await fetch(`/api/modules/chats/${id}`)
-  if (!r.ok) return []
-  return (await r.json()).messages || []
 }
 
 export default function App() {
@@ -83,6 +78,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [boardOpen, setBoardOpen] = useState(false) // the team board of pinned answers
+  const [filesOpen, setFilesOpen] = useState(false) // My Files: downloads kept for this person
   const [fact, setFact] = useState(null) // today's fact from the records, shown on the empty chat
   useEffect(() => { fetch('/api/modules/daily/today').then((r) => (r.ok ? r.json() : null)).then((d) => d?.fact && setFact(d.fact)).catch(() => {}) }, [])
   const [quota, setQuota] = useState(null)
@@ -127,8 +123,51 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   )
   useEffect(() => {
     if (!active || active.local || active.messages !== undefined) return
-    fetchMessages(active.id).then((messages) => updateConversation(active.id, (c) => ({ ...c, messages })))
+    fetch(`/api/modules/chats/${active.id}`).then(async (r) => {
+      if (!r.ok) {
+        updateConversation(active.id, (c) => ({ ...c, messages: [], title: c.title === 'Chat' ? 'Chat no longer available' : c.title }))
+        return
+      }
+      const d = await r.json()
+      updateConversation(active.id, (c) => ({ ...c, title: d.conversation?.title || c.title, database: d.conversation?.database || c.database, messages: d.messages || [] }))
+    }).catch(() => {})
   }, [active?.id])
+
+  // Files already kept for this chat, so an answer shows them again after a reload.
+  useEffect(() => {
+    const id = active?.id
+    if (!id || active.local || !active.messages) return undefined
+    let live = true
+    fetch(`/api/modules/files?conversationId=${encodeURIComponent(id)}`).then(async (r) => {
+      if (!r.ok || !live) return
+      const d = await r.json().catch(() => ({}))
+      if (!live || !d.files) return
+      const byMessage = new Map()
+      for (const file of d.files) {
+        if (!byMessage.has(file.messageId)) byMessage.set(file.messageId, [])
+        byMessage.get(file.messageId).push(file)
+      }
+      updateConversation(id, (c) => ({
+        ...c,
+        messages: (c.messages || []).map((m) => {
+          const next = byMessage.get(m.id)
+          if (!next && !m.files?.length) return m
+          return { ...m, files: next }
+        }),
+      }))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [active?.id, active?.messages?.length, filesOpen])
+
+  const openChat = (id) => {
+    if (!id) return
+    setFilesOpen(false)
+    setGuideOpen(false)
+    setBoardOpen(false)
+    setAdminOpen(false)
+    setConversations((prev) => (prev.some((c) => c.id === id) ? prev : [{ id, title: 'Chat', messages: undefined, messageCount: 1 }, ...prev]))
+    setActiveId(id)
+  }
   const storedMessages = active?.messages || []
   // While the database is being picked and the chat created, nothing is in the chat yet: show the question and the spinner at once.
   const activeMessages = asking && asking.chatId === active?.id
@@ -440,9 +479,10 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           <div className="brand"><PrismMark size={34} mode={streaming ? 'loop' : 'once'} />Prism</div>
           <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">‹</button>
         </div>
-        <button className="new-chat" onClick={() => { setGuideOpen(false); setBoardOpen(false); createChat() }}>＋ New chat</button>
-        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setGuideOpen(true) }}>What can I ask?</button>
-        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(true) }}>Team board</button>
+        <button className="new-chat" onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); createChat() }}>＋ New chat</button>
+        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setFilesOpen(false); setGuideOpen(true) }}>What can I ask?</button>
+        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setFilesOpen(false); setBoardOpen(true) }}>Team board</button>
+        <button type="button" className={`guide-link ${filesOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(true) }}>My Files</button>
 
         <div className="conv-search">
           <input type="search" placeholder="Search chats" aria-label="Search chats" value={chatSearch} onChange={(e) => setChatSearch(e.target.value)} />
@@ -455,7 +495,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
                 <button
                   key={c.id}
                   className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-                  onClick={() => { setGuideOpen(false); setBoardOpen(false); setActiveId(c.id) }}
+                  onClick={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setActiveId(c.id) }}
                 >
                   <span className="title" title={c.title}>{c.title}</span>
                   <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
@@ -467,7 +507,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
         </div>
 
         <div className="sidebar-user">
-          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setBoardOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
+          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
         </div>
       </aside>
 
@@ -476,7 +516,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           {!sidebarOpen && (
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>
           )}
-          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : active.title}</div>
+          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : filesOpen ? 'My Files' : active.title}</div>
           {!adminOpen && (
             <span className="db-picker" title={canPickDb ? 'Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.' : 'The database is picked automatically for each question.'}>
               <select
@@ -518,7 +558,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
         {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : (<>
+        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : (<>
 
         <section className="messages">
           {activeMessages.length === 0 ? (

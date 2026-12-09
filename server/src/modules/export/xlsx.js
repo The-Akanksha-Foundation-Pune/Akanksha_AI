@@ -3,6 +3,7 @@
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
 import { markdownTables, safeFileName } from './mdTables.js';
+import { keepDownload } from '../files/store.js';
 
 const router = Router();
 
@@ -42,6 +43,7 @@ router.post('/xlsx', async (req, res) => {
     }
 
     const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    await keepDownload(req, res, { format: 'xlsx', title: title || 'Prism report', buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFileName(title)}.xlsx"`);
     res.send(buffer);
