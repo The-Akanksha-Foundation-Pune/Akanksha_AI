@@ -123,6 +123,20 @@ npm run check --prefix server    # every server file parses
 npm run smoke --prefix server    # starts the server and checks health, auth refusals, the page
 ```
 
+### Grounding check
+
+After each answer the server looks for every figure Prism wrote in the query results it actually got
+(`server/src/numberCheck.js`, no model call, no cost). A figure it cannot find, such as a total added up
+by hand or a misread value, is listed in a small note under the answer so the reader checks it. Years,
+dates and whole numbers up to 12 are not checked. Setting `numbers.check` (Admin > Settings > Answers):
+`everyone` (default), `admins`, `off`. Tests: `node server/src/numberCheck.test.mjs`.
+
+It is a deterministic output guardrail. Other names for the same idea:
+
+- **Faithfulness check** or **attribution check**: does every claim trace back to a source?
+- **Hallucination detection**: catching figures the model made up.
+- **Numeric fact verification**: the same idea limited to numbers, which is what Prism's check does.
+
 ### Answer accuracy (eval set)
 
 `server/eval/cases.json` holds test questions with a reference SELECT that works out the right answer
