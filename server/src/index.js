@@ -14,8 +14,11 @@ const { requireUser } = await import('./modules/auth/index.js');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173', exposedHeaders: ['Content-Disposition', 'X-Prism-File-Id', 'X-Prism-File-Name', 'X-Prism-File-Format', 'X-Prism-File-Variant'] }));
-app.use(express.json({ limit: '2mb' }));
+app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173', exposedHeaders: ['Content-Disposition', 'X-Prism-File-Id', 'X-Prism-File-Name', 'X-Prism-File-Format', 'X-Prism-File-Variant', 'X-Artifact-Id', 'X-Artifact-Shared'] }));
+// export routes carry the photos a person adds in the Redesign panel (up to 6, shrunk in the browser)
+const jsonSmall = express.json({ limit: '2mb' });
+const jsonExport = express.json({ limit: '12mb' });
+app.use((req, res, next) => (req.path.includes('/api/modules/export/') ? jsonExport : jsonSmall)(req, res, next));
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', app: 'Akanksha_AI', time: new Date().toISOString() });

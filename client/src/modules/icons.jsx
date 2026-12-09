@@ -13,6 +13,8 @@ const SHAPES = {
   slides: <><rect x="2.5" y="3.5" width="15" height="10" rx="1.2" /><path d="M10 13.5v3M7 17h6M7 10.5V9M10 10.5V6.8M13 10.5V8" /></>,
   // a page marked PDF
   pdf: <><path d={page} /><text x="10.2" y="14.6" textAnchor="middle" fontSize="5.4" fontWeight="700" fontFamily="inherit" fill="currentColor" stroke="none">PDF</text></>,
+  // a browser window with a heading and a chart: the web page made from an answer
+  page: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M2.5 7h15M5 5.3h.01M7 5.3h.01M5.5 10h6M5.5 14v-1.5M8.5 14v-2.5M11.5 14v-1.8" /></>,
   // a push pin
   pin: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5-3.2-3.2-4.3 4.3M8.2 12.9L5 9.7l1.5-1.5 3.6.3 2.6-2.6z" />,
   pinned: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5L5 9.7l1.5-1.5 3.6.3 2.6-2.6zM8.2 12.9l-4.4 4.3" fill="currentColor" />,

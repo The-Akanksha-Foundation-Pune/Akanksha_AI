@@ -8,11 +8,13 @@ import { keepDownload } from '../files/store.js';
 const router = Router();
 
 router.post('/xlsx', async (req, res) => {
-  const { title, question, markdown } = req.body || {};
+  const { title, question, markdown, preview } = req.body || {};
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
 
   try {
     const sheets = markdownTables(markdown, { title: title || 'Data' });
+    // the panel shows the same sheets the file gets (first 200 rows of each)
+    if (preview) return res.json({ sheets: sheets.map((s) => ({ name: s.name.slice(0, 31) || 'Sheet1', rows: s.rows.slice(0, 201), total: s.rows.length })) });
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Prism';
     wb.company = 'Akanksha Foundation';

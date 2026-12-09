@@ -23,6 +23,9 @@ import { Router } from 'express';
 import { marked } from 'marked';
 import JSZip from 'jszip';
 import pptxgenModule from 'pptxgenjs';
+import { planDeck, validatePlan, THEME_IDS } from './plan.js';
+import { deckColors } from './colors.js';
+import { cleanPictures } from './pictures.js';
 import { keepDownload } from '../files/store.js';
 
 const PptxGenJS = pptxgenModule.default || pptxgenModule; // the package is CommonJS underneath
@@ -154,6 +157,31 @@ function extractKpis(secs, limit = 4) {
   return found;
 }
 
+const PURPOSE_LABEL = { briefing: 'BRIEFING', comparison: 'COMPARISON', trend: 'TREND', status: 'STATUS', list: 'LIST' };
+
+// A validated plan (plan.js) as the sections the layouts below already draw. Tables are the answer's own, by number;
+// the first "figures" slide becomes the Key figures slide, any further one becomes bullets.
+function planSections(plan, tables) {
+  const asBullet = (text) => ({ kind: 'bullet', runs: [{ text, options: {} }], text, number: 0 });
+  const out = [];
+  let figures = null;
+  for (const sl of plan.slides) {
+    if (sl.layout === 'figures') {
+      if (!figures) { figures = sl.figures; continue; }
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items: sl.figures.map((f) => asBullet(`${f.value} ${f.label}`)) });
+    } else if (sl.layout === 'picture') {
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, picture: sl.image, caption: sl.caption, items: [] });
+    } else if (sl.layout === 'table') {
+      const items = [];
+      if (sl.says) items.push({ kind: 'text', runs: [{ text: sl.says, options: {} }], text: sl.says });
+      items.push(tables[sl.table]);
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items });
+    } else out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items: sl.bullets.map(asBullet) });
+  }
+  plan.figures = figures;
+  return out;
+}
+
 // ---- Motion: written into the finished file ------------------------------------------------------------
 // plan[i] is slide i+1's list of steps; a step is the shapes that enter together: { name, fx: 'fade'|'wipe', text?, bg? }.
 const FX = {
@@ -214,20 +242,45 @@ async function animate(buffer, plan) {
 }
 
 router.post('/pptx', async (req, res) => {
-  const { title, question, markdown, coverage, theme } = req.body || {};
+  const { title, question, markdown, coverage, theme, database, context, plan: givenPlan, preview, pictures: rawPictures } = req.body || {};
+  const pictures = cleanPictures(rawPictures);
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
-  // an unknown or missing theme name gets the default look
-  const themeId = Object.hasOwn(THEMES, String(theme)) ? String(theme) : 'prism';
-  const T = THEMES[themeId];
-  const { INK, MUTED, ACCENT, SOFT, PALE, LINE, MINT, DIM, FAINT, BEAM } = T;
-  const BARS = T.BARS.map((color, i) => [color, BAR_HEIGHTS[i]]); // colour, height
 
   try {
-    const secs = sections(markdown);
-    const key = keySentence(secs);
+    // Click -> read the answer in its context first (plan.js). No plan (switched off, failed, not trusted) = the
+    // deck is cut from the answer's own headings, as before.
+    const original = sections(markdown);
+    const tables = original.flatMap((s) => s.items.filter((i) => i.kind === 'table'));
+    // a plan changed in the Redesign chat comes back from the panel; it is checked against the answer again
+    const plan = (givenPlan && validatePlan(givenPlan, { markdown, question, tables, pictures }))
+      || await planDeck({ user: req.user, title, question, markdown, tables, coverage, database, context }).catch((err) => { console.warn('pptx plan:', err.message); return null; });
+    const secs = plan ? planSections(plan, tables) : original;
+    // an unknown or missing theme name gets the default look; the plan's pick beats the client's keyword guess
+    const themeName = plan?.theme && THEME_IDS.includes(plan.theme) ? plan.theme : theme;
+    const T = plan?.colors ? deckColors(plan.colors) : Object.hasOwn(THEMES, String(themeName)) ? THEMES[themeName] : THEMES.prism;
+    const { INK, MUTED, ACCENT, SOFT, PALE, LINE, MINT, DIM, FAINT, BEAM } = T;
+    const BARS = T.BARS.map((color, i) => [color, BAR_HEIGHTS[i]]); // colour, height
+    const key = plan?.takeaway || keySentence(secs);
     const covers = coverageLine(coverage);
     const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
     const footer = `Prism · Akanksha Foundation · ${today}`;
+    if (preview) {
+      // what the panel draws: the same slides, as data (no file)
+      const kpis = plan?.figures?.length ? plan.figures : extractKpis(secs, 4);
+      const slides = [{ type: 'cover', label: plan ? (PURPOSE_LABEL[plan.purpose] || 'BRIEFING') : 'QUESTION', title: plan?.headline || squeeze(title || question || 'Prism answer').slice(0, 120), text: key, question: squeeze(question).slice(0, 300) }];
+      if (kpis.length >= 2) slides.push({ type: 'figures', title: 'Key figures', figures: kpis.map((k) => ({ value: k.value, label: k.label, icon: k.icon || '' })) });
+      for (const sec of secs) {
+        if (sec.picture) { if (pictures.has(sec.picture)) slides.push({ type: 'picture', title: sec.title, image: sec.picture, caption: sec.caption || '', icon: sec.icon || '', notes: sec.notes || '' }); continue; }
+        const table = sec.items.find((i) => i.kind === 'table');
+        slides.push({
+          type: 'section', title: sec.title || 'The figures', notes: sec.notes || '', icon: sec.icon || '',
+          points: sec.items.filter((i) => i.kind !== 'table').map((i) => i.text).filter(Boolean).slice(0, 8),
+          table: table ? { header: table.header, rows: table.rows.slice(0, ROWS_PER_SLIDE), total: table.rows.length } : null,
+        });
+      }
+      slides.push({ type: 'end', title: 'Where these figures come from', text: `From the Akanksha Foundation's records as they stood on ${today}.${covers ? ` ${covers}.` : ''} Prism is AI-powered and can make mistakes: cross-check before you rely on them.` });
+      return res.json({ plan, planned: !!plan, colors: { ink: INK, muted: MUTED, accent: ACCENT, soft: SOFT, mint: MINT, faint: FAINT, bars: T.BARS }, slides });
+    }
 
     const pptx = new PptxGenJS();
     pptx.layout = 'LAYOUT_WIDE';
@@ -243,12 +296,13 @@ router.post('/pptx', async (req, res) => {
       slideNumber: { x: W - MX - 0.6, y: H - 0.5, w: 0.6, h: 0.3, fontFace: FONT, fontSize: 10, color: MUTED, align: 'right' },
     });
 
-    const plan = []; // per slide: the steps of its entrance
+    const motion = []; // per slide: the steps of its entrance
     let names = 0;
     const named = (step, fx, more = {}) => { const name = `pz${++names}`; step.push({ name, fx, ...more }); return name; };
-    const add = (opts) => { plan.push([]); return pptx.addSlide(opts); };
-    const steps = () => plan[plan.length - 1];
-    const count = () => plan.length;
+    let curNotes = ''; // speaker notes of the section being drawn (from the plan)
+    const add = (opts) => { motion.push([]); const slide = pptx.addSlide(opts); if (curNotes) slide.addNotes(curNotes); return slide; };
+    const steps = () => motion[motion.length - 1];
+    const count = () => motion.length;
 
     // The Prism mark from shapes: a beam enters a glass prism and comes out as four bars. `s` is its height in inches.
     const mark = (slide, x, y, s) => {
@@ -263,11 +317,13 @@ router.post('/pptx', async (req, res) => {
     };
 
     // 1. Opening: the question and the takeaway, on Prism's dark plum.
+    curNotes = plan && question ? `Question asked on Prism: ${squeeze(question).slice(0, 400)}` : '';
     const first = add();
+    curNotes = '';
     first.background = { color: INK };
     mark(first, MX, 0.65, 1.25);
-    first.addText('QUESTION', { x: MX, y: 2.35, w: 4, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 13, bold: true, color: MINT, charSpacing: 3 });
-    { const step = []; first.addText(squeeze(question || title || 'Prism answer').slice(0, 400), { x: MX, y: 2.75, w: W - 2 * MX, h: 1.95, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
+    first.addText(plan ? (PURPOSE_LABEL[plan.purpose] || 'BRIEFING') : 'QUESTION', { x: MX, y: 2.35, w: 4, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 13, bold: true, color: MINT, charSpacing: 3 });
+    { const step = []; first.addText(squeeze((plan && plan.headline) || question || title || 'Prism answer').slice(0, 400), { x: MX, y: 2.75, w: W - 2 * MX, h: 1.95, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
     if (key) {
       const step = [];
       const body = [{ text: key, options: { fontSize: 20, color: INK, breakLine: !!covers } }];
@@ -279,8 +335,9 @@ router.post('/pptx', async (req, res) => {
 
     // A content slide's title, with the section's number in an amber disc.
     let sectionNo = 0;
-    const heading = (slide, text, number) => {
-      slide.addText(String(number), { shape: pptx.ShapeType.ellipse, x: MX, y: 0.55, w: 0.72, h: 0.72, margin: 0, fill: { color: ACCENT }, line: { color: ACCENT, width: 0 }, fontFace: FONT, fontSize: 20, bold: true, color: INK, align: 'center', valign: 'middle' });
+    // the round badge holds the slide's icon when the plan gave one, else its number
+    const heading = (slide, text, number, icon = '') => {
+      slide.addText(icon || String(number), { shape: pptx.ShapeType.ellipse, x: MX, y: 0.55, w: 0.72, h: 0.72, margin: 0, fill: { color: ACCENT }, line: { color: ACCENT, width: 0 }, fontFace: FONT, fontSize: icon ? 24 : 20, bold: true, color: INK, align: 'center', valign: 'middle' });
       slide.addText(squeeze(text) || 'Answer', { x: MX + 0.95, y: 0.45, w: W - 2 * MX - 2.0, h: 0.92, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 34, bold: true, color: INK, valign: 'middle', fit: 'shrink' });
     };
 
@@ -305,7 +362,7 @@ router.post('/pptx', async (req, res) => {
     }
 
     // 1c. Key figures — big number cards when the answer has clear stats
-    const kpis = extractKpis(secs, 4);
+    const kpis = plan?.figures?.length ? plan.figures : extractKpis(secs, 4);
     if (kpis.length >= 2 && count() < MAX_SLIDES) {
       const slide = add({ masterName: 'PRISM' });
       heading(slide, 'Key figures', ++sectionNo);
@@ -323,6 +380,7 @@ router.post('/pptx', async (req, res) => {
         slide.addShape(pptx.ShapeType.roundRect, { x, y, w: cardW, h: cardH, rectRadius: 0.12, fill: { color: PALE }, line: { color: LINE, width: 0.75 }, objectName: named(step, 'fade', { bg: true }) });
         slide.addShape(pptx.ShapeType.rect, { x, y, w: 0.12, h: cardH, fill: { color: BARS[i % 4][0] }, line: { color: BARS[i % 4][0], width: 0 } });
         slide.addText(k.value, { x: x + 0.28, y: y + cardH * 0.18, w: cardW - 0.45, h: cardH * 0.42, margin: 0, isTextBox: true, fontFace: FONT, fontSize: n > 3 ? 32 : 40, bold: true, color: INK, valign: 'middle', fit: 'shrink', objectName: named(step, 'fade', { text: true }) });
+        if (k.icon) slide.addText(k.icon, { x: x + cardW - 0.85, y: y + 0.15, w: 0.65, h: 0.6, margin: 0, isTextBox: true, fontSize: 26, align: 'right', valign: 'top' });
         slide.addText(k.label, { x: x + 0.28, y: y + cardH * 0.58, w: cardW - 0.45, h: cardH * 0.28, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: MUTED, valign: 'top', fit: 'shrink' });
         steps().push(step);
       });
@@ -330,6 +388,23 @@ router.post('/pptx', async (req, res) => {
 
     // 2. One slide per section: short bullets as a Claude-style card grid; longer points stacked; tables alone.
     for (const sec of secs) {
+      curNotes = sec.notes || '';
+      if (sec.picture) {
+        // a photo the person added: as large as the slide allows, its shape kept, the caption under it
+        const pic = pictures.get(sec.picture);
+        if (!pic || count() >= MAX_SLIDES) continue;
+        const slide = add({ masterName: 'PRISM' });
+        heading(slide, sec.title, ++sectionNo, sec.icon);
+        const boxH = BODY_BOTTOM - BODY_TOP - (sec.caption ? 0.45 : 0);
+        const boxW = W - 2 * MX;
+        const scale = Math.min(boxW / pic.w, boxH / pic.h);
+        const w = pic.w * scale, h = pic.h * scale;
+        const step = [];
+        slide.addImage({ data: pic.data.replace(/^data:/, ''), x: MX + (boxW - w) / 2, y: BODY_TOP, w, h, altText: sec.caption || pic.caption || sec.title, objectName: named(step, 'fade') });
+        steps().push(step);
+        if (sec.caption) slide.addText(sec.caption, { x: MX, y: BODY_TOP + h + 0.1, w: boxW, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 14, color: MUTED, align: 'center', fit: 'shrink' });
+        continue;
+      }
       let pending = []; // text and bullets waiting for a slide
       let intro = ''; // the sentence just before a table
       let part = 0;
@@ -348,7 +423,7 @@ router.post('/pptx', async (req, res) => {
           && pending.every((it) => it.kind === 'bullet' && it.text.length <= 110);
         if (shortBullets && count() < MAX_SLIDES) {
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number());
+          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number(), sec.icon);
           part++;
           const cols = pending.length === 3 ? 3 : 2;
           const rows = Math.ceil(pending.length / cols);
@@ -375,7 +450,7 @@ router.post('/pptx', async (req, res) => {
         const emit = () => {
           if (!page.length || count() >= MAX_SLIDES) { page = []; used = 0; return; }
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number());
+          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number(), sec.icon);
           part++;
           let y = BODY_TOP;
           page.forEach((it, n) => {
@@ -417,7 +492,7 @@ router.post('/pptx', async (req, res) => {
         const total = weight.reduce((a, b) => a + b, 0);
         for (let p = 0; p < pages && count() < MAX_SLIDES; p++) {
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'The figures') + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), number());
+          heading(slide, (sec.title || 'The figures') + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), number(), sec.icon);
           if (says) { const step = []; slide.addText(says, { x: MX, y: 1.55, w: W - 2 * MX, h: 0.55, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: INK, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
           const rows = [
             it.header.map((h, c) => ({ text: h, options: { bold: true, fill: { color: INK }, color: WHITE, align: alignOf(c) } })),
@@ -433,6 +508,7 @@ router.post('/pptx', async (req, res) => {
       flush();
     }
 
+    curNotes = '';
     // 3. Closing: where this came from, on the same dark plum as the opening.
     const last = add();
     last.background = { color: INK };
@@ -442,8 +518,8 @@ router.post('/pptx', async (req, res) => {
 
     const built = await pptx.write({ outputType: 'nodebuffer' });
     // If the motion cannot be added, the plain deck is still a good deck.
-    const buffer = await animate(built, plan).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
-    await keepDownload(req, res, { format: 'pptx', variant: themeId, title: safeName(title || question), buffer });
+    const buffer = await animate(built, motion).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
+    await keepDownload(req, res, { format: 'pptx', variant: plan?.colors ? 'custom' : (Object.hasOwn(THEMES, String(themeName)) ? String(themeName) : 'prism'), title: safeName(title || question), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title || question)}.pptx"`);
     res.send(buffer);
