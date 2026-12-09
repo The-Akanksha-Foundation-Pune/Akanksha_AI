@@ -695,3 +695,21 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
   .table-modal-head { flex-wrap: wrap; }
   .table-modal-head h2 { font-size: 17px; }
 }
+
+/* Launch film (modules/intro.jsx). The first showing is the whole page; later ones are a window over the app. */
+.intro-full { position: fixed; inset: 0; z-index: 100; background: #0b0812; display: flex; align-items: center; justify-content: center; }
+.intro-stage { position: relative; flex: 1; min-height: 0; width: 100%; height: 100%; background: #0b0812; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.intro-video { width: 100%; height: 100%; object-fit: contain; display: block; background: #0b0812; }
+.intro-play { position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 12px; padding: 12px 24px 12px 14px; border-radius: 999px; border: 1px solid var(--ink); background: var(--accent); color: var(--on-accent); font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; }
+.intro-play:hover:not(:disabled) { background: var(--mark); }
+.intro-play:disabled { cursor: default; opacity: .85; }
+.intro-play small { font-size: 13px; font-weight: 500; opacity: .75; }
+.intro-play-icon { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; background: rgba(255, 255, 255, .55); }
+.intro-skip { position: absolute; top: 18px; right: 20px; padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35); background: transparent; color: #e9e2f5; font: inherit; font-size: 13px; cursor: pointer; }
+.intro-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(20, 14, 32, .55); display: flex; align-items: center; justify-content: center; }
+.intro-window { width: 80vw; height: 80vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: 0 12px 40px rgba(var(--shadow), .2); }
+.intro-bar, .intro-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+.intro-bar strong { font-family: var(--display); font-size: 17px; }
+.intro-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); cursor: pointer; }
+.guide-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 720px) { .intro-window { width: 94vw; height: 80vh; } .intro-play { font-size: 15px; } .intro-play small { display: none; } }
