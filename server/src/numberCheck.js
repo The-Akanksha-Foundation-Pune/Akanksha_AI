@@ -102,7 +102,7 @@ function found(sorted, n) {
 }
 
 // answer: the text to check (without the tables the app printed); sources: strings Prism had in front of it.
-// Returns { checked, unmatched: [{ text, context }] } with at most `limit` unmatched figures listed.
+// Returns { checked, missing (distinct untraced figures), unmatched: [{ text, context }] }, at most `limit` listed.
 export function checkNumbers(answer, sources, { limit = 8 } = {}) {
   const sorted = sourceValues(sources);
   const clean = blank(answer);
@@ -112,9 +112,10 @@ export function checkNumbers(answer, sources, { limit = 8 } = {}) {
   let missing = 0;
   for (const n of figures) {
     if (found(sorted, n)) continue;
-    missing++;
-    if (seen.has(n.text) || unmatched.length >= limit) continue;
+    if (seen.has(n.text)) continue; // the same figure written twice is one figure to check
     seen.add(n.text);
+    missing++;
+    if (unmatched.length >= limit) continue;
     unmatched.push({ text: n.text, context: contextOf(answer, n) });
   }
   return { checked: figures.length, missing, unmatched };

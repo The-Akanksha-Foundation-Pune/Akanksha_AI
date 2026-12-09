@@ -21,4 +21,9 @@ assert.deepEqual(miss('Totals were 5,105 and 2,061.', ['Mumbai,5105\nNagpur,2061
 assert.deepEqual(miss('The budget is ₹134.9 crore.', ['crore\n134.90']), []);
 assert.deepEqual(miss('Fifteen schools have records.', ['n\n15']), []);
 assert.deepEqual(miss('Fifteen schools have records.', ['n\n14']), ['Fifteen']);
+{ // a figure written twice counts once, so the note does not say "2 figures … and 1 more"
+  const r = checkNumbers('In total 14,890 sat. Again: 14,890 students.', [csv]);
+  assert.equal(r.missing, 1);
+  assert.equal(r.unmatched.length, 1);
+}
 console.log('numberCheck: all checks passed');
