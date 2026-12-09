@@ -106,7 +106,27 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     its start and its end. Always state the exact period you used.
   - Never use `qandle_users` (two test rows), nor the employee tables in `tether_forms`, `Finance`,
     `fams_mysql_dev` or `consultant_mgmt`. If the database in use is not `AFDW`, ask the person to
-    ask again in a new chat.
+    ask again in a new chat. The one exception is the helpdesk rule below.
+
+- **Helpdesk tickets and the staff who raised them.** A question about helpdesk tickets is answered
+  from the `IT_helpdesk` database, including when it also asks about the people who raised them:
+  school staff or central staff, which school, department, designation or kind of role. Such a
+  question stays on `IT_helpdesk` even when the person names `historical_employees` or `AFDW`.
+  - Most ticket questions (status, category, turnaround, SLA, city) need only the helpdesk tables.
+    Bring in the staff list only when the question asks who the raisers are.
+  - When it does, join `tickets` to `AFDW.historical_employees` on the work email. The two sides are
+    stored differently, so write the join as
+    `LOWER(TRIM(t.work_email)) COLLATE utf8mb4_0900_ai_ci = LOWER(TRIM(e.work_email))`.
+  - **Central staff** are the people whose `school_acronym` is `Central Team` or `Developer`.
+    **School staff** are everyone with any other `school_acronym`, which is their school. A ticket
+    whose email matches nobody in the staff list is shown as "not in the staff list", never added
+    to either group.
+  - Count former staff too: do not filter on `relieving_date`, because a person who has left may
+    still have raised tickets.
+  - Do not use `school_admin_assignment` for this split. It lists school administrators only, so
+    teachers, counsellors and other school staff would be missed.
+  - `historical_employees` is the only `AFDW` table that can be read from `IT_helpdesk`. For a
+    question that is only about staff, with no tickets in it, follow the staff rule above.
 
 - **Visits.** Any question about visits (IT visits, school visits by the technology team, who
   visited which school and when, what was found on a visit, schools not visited for a while) is

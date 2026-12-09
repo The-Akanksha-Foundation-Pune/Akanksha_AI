@@ -3,7 +3,7 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, privateTables, groupedOnly } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { tableNotes } from '../memory/index.js';
 
@@ -59,6 +59,9 @@ async function enforceVisibility(ctx, sql) {
   for (const m of sql.matchAll(QUALIFIED_RE)) {
     const db = usable.get(m[1].toLowerCase());
     if (!db) throw new Error(`Only tables in ${[ctx.database, ...linked].join(' and ')} can be queried`);
+    // A database linked for a few tables only: nothing else in it can be read from this chat.
+    const limit = db === ctx.database ? null : linkedTableLimit(ctx.database, db);
+    if (limit && !limit.has(m[2].toLowerCase())) throw new Error(`From ${db} only ${[...limit].join(', ')} can be read in this chat; use the tables listed in the schema`);
     qualified.set(db, [...(qualified.get(db) || []), m[2]]);
   }
   // The check above reads names after FROM and JOIN only. A second table after a comma (FROM a, other.b) or a
@@ -69,10 +72,22 @@ async function enforceVisibility(ctx, sql) {
     if (usable.has(name.toLowerCase())) continue;
     if (new RegExp(`(?<![${ID}.\`])\`?${esc(name)}\`?\\s*\\.\\s*\`?[${ID}]`).test(sql)) throw new Error(`Only tables in ${[ctx.database, ...linked].join(' and ')} can be queried`);
   }
+  // A table-limited link is checked wherever the database's name is a prefix, so a table after a comma
+  // (FROM tickets, AFDW.other) is held to the same list.
+  for (const db of linked) {
+    const limit = linkedTableLimit(ctx.database, db);
+    if (!limit) continue;
+    for (const m of sql.matchAll(new RegExp(`(?<![${ID}.\`])\`?${esc(db)}\`?\\s*\\.\\s*\`?([${ID}]+)`, 'gi'))) {
+      if (!limit.has(m[1].toLowerCase())) throw new Error(`From ${db} only ${[...limit].join(', ')} can be read in this chat; use the tables listed in the schema`);
+    }
+  }
   if (!/^\s*SHOW\b/i.test(sql) && /\bTABLE\s+`?[A-Za-z_]/i.test(sql)) throw new Error('Write the query as SELECT ... FROM <table>');
   const star = STAR_RE.test(sql);
   for (const db of usable.values()) {
-    const hidden = await hiddenColumns(ctx.user, db);
+    let hidden = await hiddenColumns(ctx.user, db);
+    // Only the linked tables count: a column closed in some other table of that database is not in play here.
+    const limit = db === ctx.database ? null : linkedTableLimit(ctx.database, db);
+    if (limit) hidden = new Set([...hidden].filter((k) => limit.has(k.split('.')[0])));
     for (const key of hidden) {
       const col = key.split('.')[1];
       if (new RegExp(`(?<![${ID}])${esc(col)}(?![${ID}])`, 'i').test(sql)) throw new Error(`Column ${col} holds private information and cannot be queried. Do not look for it elsewhere; tell the person Prism does not give this out.`);
@@ -121,7 +136,8 @@ async function linkedSchemaText(ctx, mainTables) {
     try { schema = await loadSchema(db); } catch { continue; }
     const allowed = await allowedTableSet(ctx.user, db, schema.tables.map((t) => t.name));
     const hidden = await hiddenColumns(ctx.user, db);
-    const tables = allowed ? schema.tables.filter((t) => allowed.has(t.name)) : schema.tables;
+    const limit = linkedTableLimit(ctx.database, db);
+    const tables = (allowed ? schema.tables.filter((t) => allowed.has(t.name)) : schema.tables).filter((t) => !limit || limit.has(t.name.toLowerCase()));
     if (!tables.length) continue;
     const lines = tables.map((t) => {
       const cols = t.columns.filter((c) => !hidden.has(`${t.name}.${c.name}`.toLowerCase()));
