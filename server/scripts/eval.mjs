@@ -7,6 +7,11 @@
 //   npm run eval --prefix server -- --reference-only    runs only the reference queries: free, no model calls
 //   npm run eval --prefix server -- --label "after RAZ rule" --no-save
 //   npm run eval --prefix server -- --tag raz --repeat 3     asks each case 3 times: same question, same answer?
+//   npm run eval --prefix server -- --tag reported           only the wrong answers added from Admin > Accuracy
+//   npm run eval --prefix server -- --no-saved               only eval/cases.json
+//
+// Besides eval/cases.json, the run asks the reported wrong answers a super admin added to the eval set
+// (answer_reports, migration 018; ids "report-<n>", tag "reported"), so a fixed mistake stays fixed.
 //
 // A case's reference query is run at eval time, so expected figures follow the live data. Reference
 // queries and the answers' own queries are read-only (the same runReadOnlySql guard). Model calls are paid:
@@ -42,7 +47,9 @@ await registry.loadModules();
 const { default: chatRouter } = await import('../src/routes/chat.js');
 const { pickDatabase } = await import('../src/modules/autodb/index.js');
 
-const all = JSON.parse(fs.readFileSync(path.resolve(here, '../eval/cases.json'), 'utf8')).cases;
+const fileCases = JSON.parse(fs.readFileSync(path.resolve(here, '../eval/cases.json'), 'utf8')).cases;
+const saved = flag('no-saved') ? [] : await (await import('../src/modules/reports/index.js')).savedEvalCases();
+const all = [...fileCases, ...saved];
 const cases = all.filter((c) => c.active !== false && (!only || only.has(c.id)) && (!tag || (c.tags || []).includes(tag)));
 if (!cases.length) { console.error('No cases match.'); process.exit(1); }
 

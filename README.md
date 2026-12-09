@@ -123,6 +123,14 @@ npm run check --prefix server    # every server file parses
 npm run smoke --prefix server    # starts the server and checks health, auth refusals, the page
 ```
 
+### Wrong-answer reports
+
+A thumbs down asks what was wrong (a short list of reasons and "what should it have said?"), and a super
+admin can mark any answer wrong from Admin > Questions. Both land in Admin > Accuracy > Reported answers
+(migration 018), where a super admin writes the right answer and a reference SELECT, tests it, and adds the
+question to the eval set. `npm run eval` then asks those questions too (cases `report-<id>`, tag `reported`;
+`--no-saved` to leave them out).
+
 ### Grounding check
 
 After each answer the server looks for every figure Prism wrote in the query results it actually got
