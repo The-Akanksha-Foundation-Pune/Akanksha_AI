@@ -157,6 +157,17 @@ async function linkedSchemaText(ctx, mainTables) {
 // logged to sql_runs. Returns the first column of each row as text, without blanks or repeats. Answers are kept
 // for ten minutes per database, role and statement, so asking again does not query again.
 const valueCache = new Map();
+// Every statement goes to sql_runs, except during an eval run (`npm run eval`): the runner records the
+// answer's queries itself, and they must not show up among people's queries on the Admin page.
+function logRun(ctx, sql, result, durationMs, error, linkToMessage = true) {
+  if (ctx.eval) return;
+  appWrite(
+    `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [linkToMessage ? ctx.messageId : null, ctx.conversationId, ctx.userId, ctx.database, sql, JSON.stringify(tablesIn(sql)), result?.rowCount ?? null, result?.truncated ? 1 : 0, durationMs, error],
+  );
+}
+
 const VALUE_CACHE_MS = 10 * 60 * 1000;
 export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = {}) {
   if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('options_sql must be a SELECT');
@@ -171,11 +182,7 @@ export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = 
   } catch (err) {
     error = err.message;
   }
-  appWrite(
-    `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [ctx.messageId, ctx.conversationId, ctx.userId, ctx.database, sql, JSON.stringify(tablesIn(sql)), result?.rowCount ?? null, result?.truncated ? 1 : 0, Date.now() - started, error],
-  );
+  logRun(ctx, sql, result, Date.now() - started, error, true);
   if (error) throw new Error(error);
   const values = [...new Set(result.rows
     .map((r) => Object.values(r)[0])
@@ -199,11 +206,7 @@ export async function guardedQuery(ctx, sql, { maxRows = 20, timeoutMs = 8000, l
   } catch (err) {
     error = err.message;
   }
-  appWrite(
-    `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [linkToMessage ? ctx.messageId : null, ctx.conversationId, ctx.userId, ctx.database, sql, JSON.stringify(tablesIn(sql)), result?.rowCount ?? null, result?.truncated ? 1 : 0, Date.now() - started, error],
-  );
+  logRun(ctx, sql, result, Date.now() - started, error, linkToMessage);
   if (error) throw new Error(error);
   return result;
 }
@@ -296,11 +299,7 @@ export default {
           error = err.message;
         }
         const durationMs = Date.now() - started;
-        appWrite(
-          `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [ctx.messageId, ctx.conversationId, ctx.userId, ctx.database, sql, JSON.stringify(tablesIn(sql)), result?.rowCount ?? null, result?.truncated ? 1 : 0, durationMs, error],
-        );
+        logRun(ctx, sql, result, durationMs, error, true);
         if (error) {
           throw new Error(
             /maximum statement execution time exceeded/i.test(error) ? 'Query timed out at the 20 second limit. Do not retry a variant; filter on the leading column of an index or use a smaller table.'

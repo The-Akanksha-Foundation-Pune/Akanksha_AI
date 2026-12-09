@@ -153,7 +153,7 @@ export default {
     const limit = await getNumberSetting('learned.max_examples', 3);
     const examples = await findExamples(ctx.database, ctx.question, limit);
     if (!examples.length) return [];
-    appWrite(`UPDATE learned_queries SET use_count = use_count + 1, last_used_at = NOW() WHERE id IN (${examples.map(() => '?').join(',')})`, examples.map((e) => e.id));
+    if (!ctx.eval) appWrite(`UPDATE learned_queries SET use_count = use_count + 1, last_used_at = NOW() WHERE id IN (${examples.map(() => '?').join(',')})`, examples.map((e) => e.id));
     const text = examples.map((e, i) => `Example ${i + 1}\nQuestion: ${e.question}\nSQL that answered it correctly:\n${e.sql_text}`).join('\n\n');
     return [{
       text: 'Past questions on this database that users confirmed were answered correctly, with the SQL used. Reuse their approach, adapting filters and columns to the new question:\n\n' + text,

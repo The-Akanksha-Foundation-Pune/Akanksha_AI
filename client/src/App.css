@@ -578,6 +578,15 @@
 .admin-page .q-table { max-height: 70vh; }
 .admin-page table.rows tr.q-open > td { padding: 10px; background: var(--bg, transparent); }
 .q-row { cursor: pointer; }
+/* Admin > Accuracy (eval runs) */
+.ev-mark { font-weight: 700; text-align: center; }
+.ev-grid td:not(:first-child), .ev-grid th:not(:first-child) { text-align: center; width: 44px; }
+.ev-pass { color: var(--ok, #2f7d4f); }
+.ev-fail { color: var(--danger, #b3261e); }
+.ev-error { color: var(--warn, #a15c00); }
+.ev-checks { margin: 0; padding-left: 0; list-style: none; font-size: 13px; display: grid; gap: 2px; }
+.ev-checks .ok { color: var(--muted); }
+.ev-checks .bad { color: var(--danger, #b3261e); }
 .q-row:hover td, .q-row:focus-visible td { background: var(--accent-soft); }
 .q-row.on td { background: var(--accent-soft); }
 .q-row:focus-visible { outline: none; }

@@ -9,7 +9,8 @@
     "start": "node src/index.js",
     "migrate": "node scripts/migrate.mjs",
     "check": "find src scripts -name '*.js' -o -name '*.mjs' | xargs -n1 node --check",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "eval": "node scripts/eval.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",

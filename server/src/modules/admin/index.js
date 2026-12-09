@@ -276,4 +276,44 @@ router.get('/questions/:id', requireSuperAdmin, async (req, res) => {
   }
 });
 
+// ---- Accuracy: eval runs (`npm run eval --prefix server`, migration 015) ----
+// Read-only. The runs are made from the command line; these routes only show what each run found.
+const parseJson = (v) => { if (v == null || typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
+
+// GET /api/modules/admin/evals -> the latest 30 runs, and each case's results across the latest 10 runs
+router.get('/evals', async (req, res) => {
+  try {
+    const pool = appPool();
+    const [runs] = await pool.query('SELECT id, started_at, finished_at, label, git_commit, model, effort, cases_total, passed, failed, errored, cost_usd FROM eval_runs ORDER BY id DESC LIMIT 30');
+    const recent = runs.slice(0, 10).map((r) => r.id);
+    const [cases] = recent.length
+      ? await pool.query(`SELECT run_id, case_id, status FROM eval_results WHERE run_id IN (${recent.map(() => '?').join(',')}) ORDER BY id`, recent)
+      : [[]];
+    res.json({ enabled: true, runs: runs.map((r) => ({ ...r, cost_usd: Number(r.cost_usd) })), cases });
+  } catch (err) {
+    if (/eval_runs|eval_results/.test(err.message) && /doesn't exist/.test(err.message)) return res.json({ enabled: false, runs: [], cases: [] });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/modules/admin/evals/:id -> one run with every case's checks, answer and queries
+router.get('/evals/:id', async (req, res) => {
+  try {
+    const pool = appPool();
+    const [[run]] = await pool.query('SELECT * FROM eval_runs WHERE id = ?', [Number(req.params.id)]);
+    if (!run) return res.status(404).json({ error: 'No such run' });
+    const [results] = await pool.query(
+      `SELECT id, case_id, database_name, question, status, score, checks, expected, answer, queries, model, route, cost_usd, latency_ms, error
+         FROM eval_results WHERE run_id = ? ORDER BY FIELD(status, 'error', 'fail', 'pass'), case_id, id`,
+      [run.id],
+    );
+    res.json({
+      run: { ...run, cost_usd: Number(run.cost_usd) },
+      results: results.map((r) => ({ ...r, checks: parseJson(r.checks) || [], expected: parseJson(r.expected) || [], queries: parseJson(r.queries) || [], cost_usd: Number(r.cost_usd) })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 export default { name: 'admin', order: 95, routes: router };
