@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import FileViewer from './fileViewers.jsx'
 
 // My Files: Word and slides downloads are kept for the signed-in person. The list,
 // preview, rename and delete all talk to /api/modules/files. The bytes stay on the
@@ -310,14 +311,13 @@ export default function FilesPage({ onOpenChat }) {
 
       {preview && (
         <div className="modal-backdrop files-modal" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null) }}>
-          <div className="modal files-preview" role="dialog" aria-modal="true" aria-labelledby="file-preview-title">
+          <div className={`modal files-preview ${preview.kind && !preview.loading ? `fv-${preview.kind}-modal` : ''}`} role="dialog" aria-modal="true" aria-labelledby="file-preview-title">
             <div className="modal-head">
               <h2 id="file-preview-title">{preview.file.name}</h2>
               <button type="button" className="icon-btn" onClick={() => setPreview(null)} aria-label="Close preview">✕</button>
             </div>
             {preview.loading && <p className="muted">Opening preview…</p>}
-            {!preview.loading && preview.kind === 'pdf' && <iframe className="file-frame" title={preview.file.name} src={`/api/modules/files/${preview.file.id}/download?inline=1`} />}
-            {!preview.loading && preview.kind === 'text' && <pre className="file-preview-text">{preview.text}</pre>}
+            {!preview.loading && <div className="fv-body"><FileViewer preview={preview} /></div>}
             {!preview.loading && preview.message && <p className="guide-about">{preview.message}</p>}
             {!preview.loading && preview.file.status !== 'expired' && <div className="settings-actions"><button type="button" className="action-btn primary" onClick={() => download(preview.file)}>Download</button></div>}
           </div>
