@@ -1,0 +1,23 @@
+// Small line icons for the buttons under an answer (user request, 9 Dec 2026: icons instead of worded buttons,
+// to save room). Drawn with the text colour, so they follow the theme. Each button that uses one carries its
+// name in `aria-label` and in `data-tip`, which App.css shows as a label on hover or keyboard focus.
+const base = { width: 18, height: 18, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+const page = 'M5 2.5h6.5L15.5 6.5v11H5z M11.5 2.5v4h4'
+
+const SHAPES = {
+  // a page marked W
+  word: <><path d={page} /><path d="M7.4 10l1.2 5 1.6-3.6 1.6 3.6 1.2-5" strokeWidth="1.3" /></>,
+  // a sheet of cells
+  excel: <><rect x="3" y="3.5" width="14" height="13" rx="1.5" /><path d="M3 8h14M3 12.2h14M8 3.5v13M12.5 3.5v13" /></>,
+  // a screen on a stand, with a small bar chart on it
+  slides: <><rect x="2.5" y="3.5" width="15" height="10" rx="1.2" /><path d="M10 13.5v3M7 17h6M7 10.5V9M10 10.5V6.8M13 10.5V8" /></>,
+  // a page marked PDF
+  pdf: <><path d={page} /><text x="10.2" y="14.6" textAnchor="middle" fontSize="5.4" fontWeight="700" fontFamily="inherit" fill="currentColor" stroke="none">PDF</text></>,
+  // a push pin
+  pin: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5-3.2-3.2-4.3 4.3M8.2 12.9L5 9.7l1.5-1.5 3.6.3 2.6-2.6z" />,
+  pinned: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5L5 9.7l1.5-1.5 3.6.3 2.6-2.6zM8.2 12.9l-4.4 4.3" fill="currentColor" />,
+}
+
+export default function Icon({ name }) {
+  return <svg {...base}>{SHAPES[name]}</svg>
+}
