@@ -4,6 +4,7 @@ import { Router } from 'express';
 import PDFDocument from 'pdfkit';
 import { marked } from 'marked';
 import { safeFileName } from './mdTables.js';
+import { keepDownload } from '../files/store.js';
 
 const router = Router();
 
@@ -108,6 +109,7 @@ router.post('/pdf', async (req, res) => {
     doc.end();
 
     const buffer = await done;
+    await keepDownload(req, res, { format: 'pdf', title: title || 'Prism report', buffer });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFileName(title)}.pdf"`);
     res.send(buffer);
