@@ -240,7 +240,7 @@ router.post('/', async (req, res) => {
     await runHook('afterResponse', ctx, info);
     if (conv) {
       await finishMessage(assistantId, { content: streamedText, status: 'complete' });
-      // What belongs to the answer besides its text (coverage strip, chart and map data): migration 011.
+      // What belongs to the answer besides its text (coverage, report card, chart/map data): migration 011.
       if (ctx.extras && Object.keys(ctx.extras).length) {
         await appWrite('INSERT INTO message_extras (message_id, extras) VALUES (?, ?) ON DUPLICATE KEY UPDATE extras = VALUES(extras)', [assistantId, JSON.stringify(ctx.extras)]);
       }

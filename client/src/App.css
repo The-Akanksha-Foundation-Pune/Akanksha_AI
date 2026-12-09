@@ -565,6 +565,13 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .q-answer th, .q-answer td { border: 1px solid var(--border); padding: 3px 8px; text-align: left; }
 .q-query pre { margin: 2px 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 
+/* ---------- Report card (modules/report.jsx, prepare_report) ---------- */
+.report-card { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.report-title { font-size: 13.5px; color: var(--text); }
+.report-title b { font-weight: 600; }
+.report-note { margin-top: 4px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+
 /* ---------- Coverage strip (modules/coverage.jsx) ---------- */
 .coverage { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12.5px; color: var(--muted); }
 .coverage-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

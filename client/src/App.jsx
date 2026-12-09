@@ -341,9 +341,25 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           } else if (event === 'tool') {
             if (payload.module === 'clarify') continue // shown as a dialog, not as a step
             if (payload.module === 'coverage') continue // drawn as the strip under the answer, not as a step
+            if (payload.module === 'export' || /^create_(excel|docs|slides|pdf)$/.test(payload.tool || '') || payload.tool === 'prepare_report') continue // download card under the answer
             patchAssistant((m) => ({ steps: [...(m.steps || []), { id: payload.id, module: payload.module, tool: payload.tool, ui: payload.ui || {}, status: 'running' }] }))
           } else if (event === 'tool_result') {
             if (payload.ui?.coverage) patchAssistant((m) => ({ extras: { ...(m.extras || {}), coverage: payload.ui.coverage } }))
+            if (payload.ui?.report || payload.ui?.reports) {
+              patchAssistant((m) => {
+                const extras = { ...(m.extras || {}) }
+                if (payload.ui.reports) {
+                  extras.reports = payload.ui.reports
+                  extras.report = payload.ui.report || payload.ui.reports[payload.ui.reports.length - 1]
+                } else if (payload.ui.report) {
+                  const list = Array.isArray(extras.reports) ? [...extras.reports] : (extras.report ? [extras.report] : [])
+                  list.push(payload.ui.report)
+                  extras.reports = list
+                  extras.report = payload.ui.report
+                }
+                return { extras }
+              })
+            }
             patchAssistant((m) => ({
               steps: (m.steps || []).map((s) => (s.id === payload.id ? { ...s, status: payload.error ? 'error' : 'done', error: payload.error, ui: { ...s.ui, ...(payload.ui || {}) } } : s)),
             }))
@@ -489,7 +505,10 @@ function ChatApp({ user, tetherUrl, onLogout }) {
                         {MESSAGE_BLOCKS.map((Block, i) => (
                           <Block
                             key={i}
+                            conversation={active}
                             message={m}
+                            database={active.database || dbName}
+                            modelLabel={MODEL_LABELS[modelId] || modelId}
                             onStepChange={(stepId, patch) => updateConversation(active.id, (c) => ({ ...c, messages: c.messages.map((x) => (x.id === m.id ? { ...x, steps: (x.steps || []).map((st) => (st.id === stepId ? { ...st, ...patch } : st)) } : x)) }))}
                           />
                         ))}
