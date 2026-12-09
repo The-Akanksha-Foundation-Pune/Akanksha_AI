@@ -522,7 +522,9 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             </div>
           ) : (
             <div className="messages-inner">
-              {activeMessages.map((m, mi) => isClarifyReply(activeMessages[mi - 1], m) ? null : (
+              {/* A clarifying turn that was answered in the dialog is not drawn: neither Prism's list of questions nor the
+                  reply made of the person's choices. The answer that follows says what was used. */}
+              {activeMessages.map((m, mi) => isClarifyReply(activeMessages[mi - 1], m) || isClarifyReply(m, activeMessages[mi + 1]) ? null : (
                 <div key={m.id} className={`msg ${m.role}`}>
                   {m.role === 'assistant' && <div className="avatar">AI</div>}
                   <div className="bubble">
