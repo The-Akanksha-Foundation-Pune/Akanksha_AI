@@ -1,6 +1,7 @@
 // Small line icons for the buttons under an answer (user request, 9 Dec 2026: icons instead of worded buttons,
-// to save room). Drawn with the text colour, so they follow the theme. Each button that uses one carries its
-// name in `aria-label` and in `data-tip`, which App.css shows as a label on hover or keyboard focus.
+// to save room). Each carries the class `icon-<name>`, and App.css gives it the colour people know the app by
+// (Word blue, Excel green, slides orange, PDF red; user request, 9 Dec 2026). Each button that uses one carries
+// its name in `aria-label` and in `data-tip`, which App.css shows as a label on hover or keyboard focus.
 const base = { width: 18, height: 18, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
 const page = 'M5 2.5h6.5L15.5 6.5v11H5z M11.5 2.5v4h4'
 
@@ -15,11 +16,13 @@ const SHAPES = {
   pdf: <><path d={page} /><text x="10.2" y="14.6" textAnchor="middle" fontSize="5.4" fontWeight="700" fontFamily="inherit" fill="currentColor" stroke="none">PDF</text></>,
   // a browser window with a heading and a chart: the web page made from an answer
   page: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M2.5 7h15M5 5.3h.01M7 5.3h.01M5.5 10h6M5.5 14v-1.5M8.5 14v-2.5M11.5 14v-1.8" /></>,
+  // three linked dots: share with other people (the Share button in the chat header)
+  share: <><circle cx="14.8" cy="4.6" r="2.2" /><circle cx="5.2" cy="10" r="2.2" /><circle cx="14.8" cy="15.4" r="2.2" /><path d="M7.2 9l5.6-3.3M7.2 11l5.6 3.3" /></>,
   // a push pin
   pin: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5-3.2-3.2-4.3 4.3M8.2 12.9L5 9.7l1.5-1.5 3.6.3 2.6-2.6z" />,
   pinned: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5L5 9.7l1.5-1.5 3.6.3 2.6-2.6zM8.2 12.9l-4.4 4.3" fill="currentColor" />,
 }
 
 export default function Icon({ name }) {
-  return <svg {...base}>{SHAPES[name]}</svg>
+  return <svg {...base} className={`icon icon-${name}`}>{SHAPES[name]}</svg>
 }
