@@ -13,7 +13,7 @@ function formatLabel(format) {
   return ({ docx: 'Word / Docs', xlsx: 'Excel / Sheets', pptx: 'Slides', pdf: 'PDF', both: 'Word & slides' })[format] || 'File'
 }
 
-function FileCard({ report, question, coverage, database, modelLabel, conversationTitle }) {
+function FileCard({ report, question, coverage, database, modelLabel, conversationTitle, conversationId, messageId }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -34,6 +34,8 @@ function FileCard({ report, question, coverage, database, modelLabel, conversati
         database,
         model: modelLabel,
         theme: kind === 'pptx' ? slideTheme : undefined,
+        conversationId,
+        messageId,
       })
     } catch (err) {
       setError(err.message)
@@ -96,6 +98,8 @@ export default function ReportBlock({ conversation, message, database, modelLabe
           database={database}
           modelLabel={modelLabel}
           conversationTitle={conversation.title}
+          conversationId={conversation.id}
+          messageId={message.id}
         />
       ))}
     </>
