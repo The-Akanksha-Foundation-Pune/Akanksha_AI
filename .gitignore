@@ -12,3 +12,6 @@ server/data/
 # Client builds made on the server by deploy/deploy.sh
 dist.next/
 dist.prev/
+
+# Eval reports (answers can name people and schools; kept on the machine that ran them)
+server/eval/reports/

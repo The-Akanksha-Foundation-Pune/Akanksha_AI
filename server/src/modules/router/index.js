@@ -44,6 +44,7 @@ export default {
   hooks: {
     async beforeRequest(ctx, { messages }) {
       if ((await getSetting('router.enabled', '1')) !== '1') return;
+      if (ctx.eval?.model) return; // an eval run with a fixed model skips the router
       const last = [...(messages || [])].reverse().find((m) => m.role === 'user');
       if (!last) return;
       try {

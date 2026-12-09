@@ -122,3 +122,19 @@ template are in `deploy/`.
 npm run check --prefix server    # every server file parses
 npm run smoke --prefix server    # starts the server and checks health, auth refusals, the page
 ```
+
+### Answer accuracy (eval set)
+
+`server/eval/cases.json` holds test questions with a reference SELECT that works out the right answer
+from the live data. `npm run eval` asks each one through the real chat pipeline and checks the answer
+(figures, tables used, whether it asked first, declined, or kept private data out). Model calls are paid,
+about $0.05 a question; results go to `eval_runs` / `eval_results` (migration 015, Admin > Accuracy) and
+to `server/eval/reports/`.
+
+```bash
+npm run eval --prefix server -- --reference-only        # free: checks every reference query still runs
+npm run eval --prefix server                            # all cases, models chosen by the router
+npm run eval --prefix server -- --tag raz --repeat 3    # one topic, each question 3 times
+npm run eval --prefix server -- --case staff-attrition-2025 --model claude-sonnet-5-5 --effort low --label "try low effort"
+node server/eval/score.test.mjs                         # the scoring rules themselves
+```

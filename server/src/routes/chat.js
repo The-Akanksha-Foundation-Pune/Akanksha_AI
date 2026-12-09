@@ -32,7 +32,13 @@ const BASE_PROMPT = [
   'A greeting, a thank-you, or a question about what you can do is fine: reply briefly and mention the "What can I ask?" guide in the sidebar.',
 ].join('\n');
 
-const EMPTY_ANSWER_NOTE = '[System note: you ended your turn without writing anything. Write the answer for the person now, from the results above. No more queries can run.]';
+// Reworded 9 Dec 2026: the first wording got "I've given the table above" back, with no table, in 2 of 83
+// eval answers (`npm run eval`), because the model took its own query results for something the person
+// had already seen.
+const EMPTY_ANSWER_NOTE =
+  '[System note: your last turn ended without any text, so the person has seen nothing yet: no answer, no figures and no table. ' +
+  'Query results are visible only to you. Write the complete answer now from the results above, with every figure and any table written out in full. ' +
+  'Do not refer to anything "above" or say you already gave it. No more queries can run.]';
 const ROUND_LIMIT_NOTE =
   '[System note: the query limit for this question is reached and no more queries can run. Answer now from the results above. ' +
   'Give what the data supports, say plainly what could not be checked and why (for example a query that timed out), and suggest how the user could narrow the question.]';
@@ -107,7 +113,12 @@ router.post('/', async (req, res) => {
     user: req.user ? { id: req.user.id, email: req.user.email, role: req.user.role, quota_per_day: req.user.quota_per_day ?? null, quota_per_hour: req.user.quota_per_hour ?? null } : null,
     model: await currentModel(),
     effort: await getSetting('default_effort', 'medium'),
+    // Set only by the eval runner's own in-process app (scripts/eval.mjs), never from the request body:
+    // { runId, model?, effort? }. Queries and model calls are then kept off sql_runs and api_requests.
+    eval: req.evalRun || null,
   };
+  if (ctx.eval?.model) ctx.model = ctx.eval.model;
+  if (ctx.eval?.effort) ctx.effort = ctx.eval.effort;
   try {
     await runGate(ctx, { messages });
   } catch (err) {
@@ -271,6 +282,7 @@ router.post('/', async (req, res) => {
       effort: ctx.effort,
       usage: final?.usage,
       rounds: rounds.length,
+      emptyRetry: askedToWrite, // the model ended without text and was asked once more to write (EMPTY_ANSWER_NOTE)
       latencyMs: info.totalLatencyMs,
       costUsd: info.costUsd ?? null,
       credits: ctx.credits ? { ...ctx.credits, spent: ctx.credits.spent + (info.costUsd || 0), balance: Math.max(0, ctx.credits.balance - (info.costUsd || 0)) } : null,
