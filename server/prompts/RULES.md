@@ -202,6 +202,20 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - This does not apply to RAZ, where absent children are always left out (rule above), nor to daily
     attendance questions, where absence is the thing being measured.
 
+- **Writing queries on the assessment marks (`full_assessment_data`).** It has about 7 million rows,
+  one per student per question, and a query has 20 seconds. Most timed-out queries in Prism were on
+  this table, and many were coverage checks. Write them this way:
+  - **Which schools, years or rounds have records:** read the distinct combinations first, then count
+    them. `SELECT academic_year, assessment_type, COUNT(*) AS schools FROM (SELECT DISTINCT school_name,
+    academic_year, assessment_type FROM full_assessment_data) x WHERE ... GROUP BY academic_year,
+    assessment_type` takes about a second. The same count written as `COUNT(DISTINCT school_name)` over
+    the table took more than two minutes.
+  - **One academic year and one round per query.** Filter with `assessment_type = '...' AND
+    academic_year = '...'` (an index starts with these two). To compare years or rounds, run one query
+    for each in the same round of queries, not one query with `IN (...)` over several.
+  - Do not put `COUNT(DISTINCT student_id)` in a query that covers more than one year or round, and do
+    not combine it with several other distinct counts.
+
 - **Employees, staff and attrition.** Any question about employees or staff (headcount, who works
   where, joiners, leavers, attrition, retention, tenure, probation, reporting lines) is answered
   from the `historical_employees` table in the `AFDW` database, and only from it. This is the same
@@ -253,6 +267,14 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     teachers, counsellors and other school staff would be missed.
   - `historical_employees` is the only `AFDW` table that can be read from `IT_helpdesk`. For a
     question that is only about staff, with no tickets in it, follow the staff rule above.
+
+- **Budget.** Budget figures (the budget for a year, per donor, for #Akanksha's own funds, for a cost
+  centre or account, and funded versus unfunded) are answered from the `donor` table in the `Budget`
+  database. Do not use `orgwise_budget` for them: it gives a different total for the same year (on
+  9 Dec 2026, #Akanksha FY 2027 was ₹118.0 crore there and ₹134.9 crore in `donor`).
+  - Financial years are stored by the year they end: "FY 2027" is April 2026 to March 2027, so
+    "FY 2026-27" or "FY 26-27" means `Year = 'FY 2027'`. Say which year label you used.
+  - `#Akanksha` is Akanksha's own funds, not an outside donor.
 
 - **Visits.** Any question about visits (IT visits, school visits by the technology team, who
   visited which school and when, what was found on a visit, schools not visited for a while) is

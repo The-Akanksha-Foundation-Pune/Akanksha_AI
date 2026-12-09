@@ -113,7 +113,7 @@ async function runCase(kase) {
     result.route = turn.done?.route || null;
     result.rounds = turns.reduce((n, t) => n + (t.done?.rounds || 0), 0);
     result.stop = turn.done?.stop_reason || null;
-    result.emptyRetry = turns.some((t) => t.done?.emptyRetry);
+    result.emptyRetry = turns.map((t) => t.done?.emptyRetry).find(Boolean) || null;
     result.cost = turns.reduce((s, t) => s + (t.done?.costUsd || 0), 0);
     if (turn.error) throw new Error(turn.error);
     Object.assign(result, score(kase, { answer: result.answer, queries: result.queries, clarified, database: result.database }, reference));
@@ -147,7 +147,7 @@ await Promise.all(Array.from({ length: concurrency }, async () => {
     const r = await runCase(kase);
     results.push(r);
     const mark = r.status === 'pass' ? 'PASS' : r.status === 'fail' ? 'FAIL' : 'ERR ';
-    const why = (r.emptyRetry ? '  [empty-answer retry]' : '') + (r.status === 'pass' ? '' : `  ${r.error || r.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join(' | ')}`);
+    const why = (r.emptyRetry ? `  [${r.emptyRetry}-answer retry]` : '') + (r.status === 'pass' ? '' : `  ${r.error || r.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join(' | ')}`);
     console.log(`${mark}  ${r.id.padEnd(28)} ${(r.model || '').replace('claude-', '').padEnd(12)} $${r.cost.toFixed(3)}  ${(r.ms / 1000).toFixed(0)}s${why}`);
     if (runId) {
       await appWrite(
