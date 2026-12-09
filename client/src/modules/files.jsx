@@ -298,9 +298,6 @@ export default function FilesPage({ onOpenChat }) {
                 <p>{file.formatLabel} · {sizeOf(file.size)}</p>
                 <p>{when(file.createdAt)}</p>
               </button>
-              {file.conversationId
-                ? <button type="button" className="files-chat" onClick={() => onOpenChat(file.conversationId)}>{file.conversationTitle || 'Open chat'}</button>
-                : <p>No chat</p>}
               <span className={`file-status ${file.status}`}>{STATUS[file.status] || file.status}</span>
             </article>
           ))}
