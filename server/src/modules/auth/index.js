@@ -2,7 +2,7 @@
 // Google OAuth app as Alumni Connect and Tether), or a labelled dev sign-in when Google is not configured. Sessions are HMAC-signed cookies; users live in the AI database.
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import { appPool, appWrite } from '../../appDb.js';
+import { appPool, appWrite, getSetting } from '../../appDb.js';
 import { allRules, invalidateRules } from '../../access.js';
 import * as employees from '../../employees.js';
 
@@ -118,7 +118,30 @@ const router = Router();
 router.get('/me', async (req, res) => {
   const payload = readToken(parseCookies(req)[COOKIE]);
   const user = payload ? await userById(payload.uid).catch(() => null) : null;
-  res.json({ user: publicUser(user), mode: authMode(), domain: allowedDomain(), tetherUrl: tetherUrl() });
+  res.json({ user: publicUser(user), mode: authMode(), domain: allowedDomain(), tetherUrl: tetherUrl(), intro: await introFor(user) });
+});
+
+// The launch film (migration 014). null = show nothing: signed out, migration not applied, or switched off
+// for everyone with the setting intro.enabled. Otherwise the client shows it over the whole window until
+// `watched`, then in a dialog once per visit until `hidden`.
+async function introFor(user) {
+  if (!user || !('intro_watched_at' in user)) return null;
+  if (String(await getSetting('intro.enabled', '1').catch(() => '1')) === '0') return null;
+  return { watched: !!user.intro_watched_at, hidden: !!user.intro_hidden };
+}
+
+// POST /intro { event: 'watched' | 'hide' }: the film reached its end, or the person ticked "Don't show me
+// next time". Each person can only change their own row.
+router.post('/intro', async (req, res) => {
+  const payload = readToken(parseCookies(req)[COOKIE]);
+  const user = payload ? await userById(payload.uid).catch(() => null) : null;
+  if (!user) return res.status(401).json({ error: 'Sign in required' });
+  if (!('intro_watched_at' in user)) return res.status(409).json({ error: 'The launch film needs migration 014 (npm run migrate --prefix server)' });
+  const event = req.body?.event;
+  if (event === 'watched') await appWrite('UPDATE users SET intro_watched_at = COALESCE(intro_watched_at, NOW()) WHERE id = ?', [user.id]);
+  else if (event === 'hide') await appWrite('UPDATE users SET intro_hidden = 1, intro_watched_at = COALESCE(intro_watched_at, NOW()) WHERE id = ?', [user.id]);
+  else return res.status(400).json({ error: 'Unknown event' });
+  res.json({ ok: true });
 });
 
 // ---- Google sign-in: plain OAuth 2.0 code flow, as in Alumni Connect ----
