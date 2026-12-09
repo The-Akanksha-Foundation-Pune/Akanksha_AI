@@ -144,7 +144,7 @@ router.get('/', async (req, res) => {
     const [rows] = await appPool().query(
       `SELECT c.id, c.title, c.database_name, c.model, c.updated_at, c.created_at,
               (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.role <> 'system') AS message_count
-         FROM conversations c WHERE c.user_id = ? AND c.is_archived = 0 ORDER BY c.updated_at DESC LIMIT 50`, [req.user.id]);
+         FROM conversations c WHERE c.user_id = ? AND c.is_archived = 0 ORDER BY c.updated_at DESC LIMIT 300`, [req.user.id]);
     res.json({ conversations: rows });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
