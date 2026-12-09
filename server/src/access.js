@@ -201,13 +201,24 @@ export async function hiddenColumns(user, database) {
 // `other.table` references to its linked databases, and the schema block describes them. Every other
 // cross-database reference stays refused. The person's own access rules still apply to the linked database:
 // one they cannot see is left out, and its hidden tables and columns stay hidden.
+// An entry is a database name (all of it, as far as the person's access allows) or { db, tables } to link only
+// the tables named: IT_helpdesk needs the staff list to tell who raised a ticket, not the other 115 AFDW tables.
 const LINKED_DATABASES = {
   akanksha_production: ['alumni_connect'],
   alumni_connect: ['akanksha_production'],
+  IT_helpdesk: [{ db: 'AFDW', tables: ['historical_employees'] }],
 };
+const linkName = (entry) => (typeof entry === 'string' ? entry : entry.db);
+
+// The tables of `linked` that a chat on `database` may read: a lower-case Set, or null when the whole database
+// is linked.
+export function linkedTableLimit(database, linked) {
+  const entry = (LINKED_DATABASES[database] || []).find((e) => linkName(e) === linked);
+  return entry && typeof entry !== 'string' ? new Set(entry.tables.map((t) => t.toLowerCase())) : null;
+}
 
 export async function linkedDatabases(user, database) {
   const out = [];
-  for (const name of LINKED_DATABASES[database] || []) if (await canUseDatabase(user, name)) out.push(name);
+  for (const name of (LINKED_DATABASES[database] || []).map(linkName)) if (await canUseDatabase(user, name)) out.push(name);
   return out;
 }
