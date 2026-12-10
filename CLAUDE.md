@@ -121,10 +121,12 @@ database the credentials can see minus MySQL system schemas and the AI database.
 `POST /api/chat` takes `{messages, database, tables, conversationId, messageId}`; the registry
 builds the system prompt (base persona + module blocks, schema block cached) and the tool list,
 and the server loops up to `max_tool_rounds` rounds, streaming `text`, `tool`, `tool_result`,
-`done` (with usage and cost) and `error` events over SSE. `run_sql`
+`clarify`, `done` (with usage and cost) and `error` events over SSE. `run_sql`
 allows one SELECT/SHOW/DESCRIBE statement, runs in a read-only transaction with a 20 s cap, and
-returns at most 200 rows. `POST /api/modules/export/docx` turns an answer into Word. Chats are stored in
-the browser's localStorage for now.
+returns at most 200 rows. `POST /api/modules/export/docx` turns an answer into Word. Chats are stored on
+the server (chats module): with a `conversationId` the route takes the question from the last of
+`messages`, saves it and the answer in `conversations` / `messages`, and builds the history from the
+stored chat; a request without one (the eval runner) uses the `messages` it sends as the history.
 
 ## Conventions and decisions
 
@@ -195,7 +197,7 @@ the browser's localStorage for now.
 
 ## App database (`AI_DB_NAME`)
 
-Created by `server/migrations/001_init.sql`, `002_learning.sql`, `003_user_quota.sql` and `004_memory.sql` (table_notes, user_memory, insights, access_rules.column_name). Code tolerates 004 not being applied: those features answer with a '… need migration 004' message. The usage module writes `api_requests`; the sql module writes `sql_runs`; the learned module writes `feedback` and `learned_queries`; the glossary module owns `metric_definitions`. Chats are still in localStorage, so `feedback.message_id` has no foreign key yet.
+Created by the numbered files in `server/migrations/` (`001_init.sql` to `019_nightly_review.sql` on 10 Dec 2026); `004_memory.sql` added table_notes, user_memory, insights and access_rules.column_name. Code tolerates 004 not being applied: those features answer with a '… need migration 004' message. The usage module writes `api_requests`; the sql module writes `sql_runs`; the learned module writes `feedback` and `learned_queries`; the glossary module owns `metric_definitions`; the chats module owns `conversations` and `messages`. `feedback.message_id` has no foreign key: `002_learning.sql` dropped it while chats were still kept in the browser, and each feedback row keeps its own copy of the question and database.
 
 | Group | Tables |
 |---|---|
@@ -203,12 +205,18 @@ Created by `server/migrations/001_init.sql`, `002_learning.sql`, `003_user_quota
 | Usage | `api_requests` (one row per Claude call: tokens, cache, cost, latency), `model_pricing`, view `v_daily_usage` |
 | Queries | `sql_runs` (every statement Claude ran) |
 | Learning | `feedback`, `learned_queries` (full-text on question), `metric_definitions` |
+| Memory (004) | `table_notes`, `user_memory`, `insights`, `access_rules.column_name` |
 | Reports | `saved_reports`, `report_runs` |
 | Control | `access_rules`, `app_settings`, `schema_migrations` |
+| Credits (005–007) | `credit_grants`, and `users.credit_usd` / `credit_started_at` / `credit_refilled_at` |
+| People (008–010, 014) | `users.team` / `designation` / `employee_code` / `added_by`, `users.picture_url`, `users.intro_watched_at` / `intro_hidden`, `user_presence`, `direct_messages` |
+| Answer extras, board, daily fact (011) | `message_extras`, `board_pins`, `daily_facts` |
+| Files and pages (012, 013) | `user_files`, `artifacts` |
+| Accuracy (015, 018, 019) | `eval_runs`, `eval_results`, `answer_reports`, `feedback.reason`, `review_runs`, `answer_reviews`, `rule_suggestions` |
 | Sharing (016) | `user_groups`, `user_group_members`, `shared_chats`, and `board_pins.audience` / `group_id` |
 | Group chat (017) | `group_messages`, `group_reads` |
 
-`app_settings` seeds: `default_model`, `default_effort`, `max_tool_rounds`, `max_rows_per_query`, `history_turns`. Prefer reading limits from there once the registry lands.
+`app_settings` seeds: `default_model`, `default_effort`, `max_tool_rounds`, `max_rows_per_query`, `history_turns`. The code reads these limits, and the other settings, from there (30 s cache).
 
 ## Roadmap (agreed, in order)
 
