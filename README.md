@@ -27,11 +27,11 @@ npm run dev
 ## Sign-in and roles
 Everyone signs in. With `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` set (the same Google OAuth app as Alumni Connect and Tether; copy both from Alumni Connect's `server/.env`), that is Google sign-in limited to `AUTH_ALLOWED_DOMAIN` accounts. The callback `<CLIENT_URL>/api/modules/auth/google/callback` (locally `http://localhost:5173/api/modules/auth/google/callback`, or set `GOOGLE_CALLBACK_URL`) must be added under Authorised redirect URIs on that OAuth client. Without them, `AUTH_MODE=dev` shows a development sign-in that accepts any address on that domain with no password: fine on a laptop, never on a server.
 
-Chats are stored on the server per user. Roles are `admin`, `analyst`, `viewer`. Emails in `SUPER_ADMIN_EMAILS` are super admins who manage users and access rules from the **Admin** page (sidebar). Access rules decide which databases and tables analysts and viewers can see; the database chips, the table list, Claude's schema prompt and the query runner all respect them, so a restricted user cannot even ask about hidden data.
+Chats are stored on the server per user. Roles are `admin`, `analyst`, `viewer`. Emails in `SUPER_ADMIN_EMAILS` are super admins who manage users and access rules from the **Admin** page (sidebar). Access rules decide which databases and tables analysts and viewers can see; the database list, the table list (`/api/chat/tables`), Claude's schema prompt and the query runner all respect them, so a restricted user cannot even ask about hidden data. The money databases (`Budget`, `Finance`, `pazy`) also follow each person's Finance access in Kaleidoscope, admins included: without it they are not offered, and a profile limited to some projects sees only those projects' rows (`src/financeAccess.js`).
 
 Each role has a prompt allowance per day and per hour (0 = unlimited), set on the Admin page under **Prompt limits per role**; users see what they have left under their name, and a prompt past the limit is refused with a message. Days reset at midnight India time. A super admin can also give one person their own limit in the Users table (blank = role limit, 0 = unlimited); this needs migration `003_user_quota.sql`.
 
-Settings on the Admin page are grouped into Prompt limits, Model, Answers, Learning and Alerts. The Admin page also has **Tables the model may query** (tick the tables per database that Claude may see and use; applies to everyone), **Table notes**, **Confirmed findings** (thumbs-up answers, searchable) and column-level access rules. Each user has **Preferences** (answer style, default database, notes the assistant keeps in mind).
+The Admin page has sections picked from a side menu: Overview, People, Limits & credits, Data access, Knowledge, Accuracy, Usage detail, Questions (super admins only) and Settings. Its settings are grouped into Prompt limits, Credits, Model, Answers, Learning, Alerts, Voice, Launch film and Nightly review. The Admin page also has **Tables the model may query** (tick the tables per database that Claude may see and use; applies to everyone), **Table notes**, **Confirmed findings** (thumbs-up answers, searchable) and column-level access rules. Each person has **Preferences** under Settings (the gear in the header): answer style and notes the assistant keeps in mind, and for admins a default database.
 
 The Admin page also shows spend and tokens per day, cost per person, thumbs-up rate, cache hit rate, slowest and failed queries, and the learned-query approval queue.
 
@@ -41,9 +41,9 @@ All secrets live in the root `.env` (git-ignored). The server loads it with `dot
 | Key | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude API key |
-| `CLAUDE_MODEL` | Optional, defaults to `claude-sonnet-5-5`; set `claude-opus-5-5` for harder questions |
+| `CLAUDE_MODEL` | Optional. The model when routing is off, and for analysis questions when `router.analysis_model` is empty. The example files set `claude-sonnet-5-5`; left out, `app_settings.default_model` is used (seeded `claude-opus-5-5`) |
 | `DB_HOST` `DB_USER` `DB_PASSWORD` `DB_PORT` | MySQL connection |
-| `DB_NAME` | Database selected by default; any database the user can see is selectable in the UI |
+| `DB_NAME` | Database selected by default; admins can pick any database they can see in the header, everyone else always gets Auto |
 | `AI_DB_NAME` | The app's own database for chats, token usage, learned queries and settings. Hidden from the selector. |
 | `PORT` | Express port (default 5000) |
 | `CLIENT_URL` | Allowed CORS origin |
@@ -61,7 +61,7 @@ npm run migrate --prefix server
 The runner records applied files in `schema_migrations`, so it is safe to re-run. Add a new numbered file for every change.
 
 ## What happens to a question
-1. The router (a tiny Haiku call) labels it lookup, aggregate or analysis. Lookups are answered by Haiku, aggregates and analysis by Sonnet; each tier's model is a setting, so Opus can be put back on analysis from the Admin page. The header pill reads "Auto · Haiku 5.5 → Opus 5.5" while routing is on. Every answer says which model answered, how it was routed, the effort, and the time taken; admins also see the cost. The Admin page's "By model" table shows answers, cost per answer and latency per model.
+1. The router (a tiny Haiku call) labels it lookup, aggregate or analysis. Lookups are answered by Haiku, aggregates and analysis by Sonnet; each tier's model is a setting, so Opus can be put back on analysis from the Admin page. While routing is on, admins see a header pill with the lookup and analysis models, "Auto · Haiku 5.5 → Sonnet 5.5". Every answer says which model answered, how it was routed, the effort, and the time taken; admins also see the cost. The Admin page's "By model" table shows answers, cost per answer and latency per model.
 2. If the same person asked the exact same question on the same database recently, the earlier answer is reused at no cost.
 3. The prompt is built from modules: schema of the tables the admin allowed (1 h cached), glossary, the user's preferences, closest confirmed examples, a summary of the earlier conversation if it is long, then the last turns.
 4. Claude runs read-only SQL through `run_sql`; results come back as CSV, trimmed and capped, with totals when cut.
@@ -96,19 +96,19 @@ server/   Express API
   migrations/         app schema (AI database), applied by scripts/migrate.mjs
 client/src/modules/   per-module step renderers and message actions
 ```
-Chats are kept in the browser's localStorage.
+Chats are stored on the server, per person, in the AI database (`conversations` and `messages`, through `src/modules/chats/`). The browser keeps only small things, such as which chat was open and an admin's database choice.
 
 ## How data questions work
 - On first request the server loads every table and column from `information_schema` and puts the schema in the (prompt-cached) system prompt.
-- Claude gets one tool, `run_sql`, which only allows single SELECT/SHOW/DESCRIBE statements, runs in a read-only transaction with a 20s limit, and returns at most 200 rows.
-- The database for a chat is picked from the dropdown in the header. Changing it starts a new chat, so history never mixes schemas. The sidebar shows only New chat and your recent chats. Switching databases mid-chat starts a new chat so history never mixes schemas.
-- The sidebar lists all tables and views of the selected database (scrollable, filterable). The refresh button re-reads `.env`, reconnects if the DB settings changed, and reloads the schema from `information_schema`. Ticking tables tells Claude to focus on them; leaving all unticked lets it use any table.
+- Claude reads data with one tool, `run_sql`, which only allows single SELECT/SHOW/DESCRIBE statements, runs in a read-only transaction with a 20s limit, and returns at most 200 rows (`max_rows_per_query`). Three more tools let it ask the person for a missing detail (`ask_user`), note which records the answer covers (`note_coverage`) and send a question to a new chat on other data (`suggest_new_chat`).
+- The database for a new chat is picked from the question (**Auto**, `src/modules/autodb/`). Only admins see the database dropdown in the header; choosing a database there starts a new chat. In Auto mode each follow-up is checked again, and a question clearly about other data moves the chat to that database, with a line in the answer saying so. Each request still sees one schema, and earlier turns go back to the model as answer text only, so schemas never mix.
+- The sidebar has New chat, What can I ask?, Team board, My Files, Artifacts, a Search chats box (it looks through the titles of your latest 300 chats) and your 15 most recent chats under Today, Yesterday, Last 7 days, Last 30 days and Older. There is no table list any more; the API still accepts `tables` to focus on, but the UI sends none. The ↻ button beside the admin's database dropdown re-reads `.env`, reconnects if the DB settings changed, and reloads the database list and the schema from `information_schema`.
 - While Claude works, the answer area shows a rotating classroom-themed status line (`client/src/modules/steps.jsx`) instead of a list of queries. Once the answer is in, the queries fold into one line ("Ran 3 queries · 120 ms") that expands to the SQL and row counts.
 - Under every prompt: how long ago it was sent, a tick that becomes a double tick once answered, Copy, and Retry (asks the same question again).
 - Every answer has 👍 / 👎. A thumbs up saves the question and the SQL that answered it; later questions on the same database get the closest confirmed examples in the prompt, so Claude copies a proven query instead of exploring.
 - The **Glossary** on the Admin page holds agreed definitions (for one database or all). They go into every prompt so terms like "active student" always mean the same thing.
 - **Charts for free (off by default).** Turn on *Answers → Charts in answers* in Admin settings. When on and a query result has a label or date column plus numbers, the server attaches a compact chart spec to that step and the answer shows a chart card (bars, rows, line or pie, switchable, hideable). Claude is never asked to draw anything, so prompts and answers cost exactly the same tokens as before.
-- Every finished answer has a **Download as Word** button. The .docx keeps headings, tables, lists, code and links. Queries are not included.
+- Under every finished answer, five icon buttons (Word, Excel, Slides, Web page, PDF) open a preview of that file made from the answer. ✎ Redesign changes it in a short chat; Download saves it and keeps a copy in **My Files** (web pages are kept in **Artifacts**). Nothing is made until a button is clicked.
 
 ## CI/CD and deployment
 
