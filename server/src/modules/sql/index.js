@@ -6,6 +6,7 @@ import { suggestMap } from './map.js';
 import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { dbLabel } from '../../dbLabels.js';
+import { financeProjects, scopeFinanceSql } from '../../financeAccess.js';
 import { tableNotes } from '../memory/index.js';
 
 const TABLE_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?/gi;
@@ -190,16 +191,27 @@ function logRun(ctx, sql, result, durationMs, error, linkToMessage = true) {
 }
 
 const VALUE_CACHE_MS = 10 * 60 * 1000;
+// The checks above, then the person's Kaleidoscope finance projects: in a finance database a project-limited
+// person's query is rewritten so each project-tied table holds only their rows (financeAccess.js). Returns the SQL
+// to run; the SQL as written is what gets logged.
+async function prepare(ctx, sql) {
+  await enforceVisibility(ctx, sql);
+  const projects = await financeProjects(ctx.user, ctx.database);
+  if (!projects) return sql;
+  if (!projects.length) throw new Error('Finance questions need Finance access in Kaleidoscope');
+  return scopeFinanceSql(ctx.database, projects, sql);
+}
+
 export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = {}) {
   if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('options_sql must be a SELECT');
-  await enforceVisibility(ctx, sql);
-  const key = `${ctx.database}|${ctx.user?.role || ''}|${sql}`;
+  const runSql = await prepare(ctx, sql);
+  const key = `${ctx.database}|${ctx.user?.role || ''}|${runSql}`;
   const hit = valueCache.get(key);
   if (hit && Date.now() - hit.at < VALUE_CACHE_MS) return hit.values.slice(0, max);
   const started = Date.now();
   let result, error = null;
   try {
-    result = await runReadOnlySql(ctx.database, sql, { maxRows: 60, timeoutMs });
+    result = await runReadOnlySql(ctx.database, runSql, { maxRows: 60, timeoutMs });
   } catch (err) {
     error = err.message;
   }
@@ -219,11 +231,11 @@ export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = 
 // leaves the message id off the sql_runs row, so the run is not listed as one of the answer's own queries.
 export async function guardedQuery(ctx, sql, { maxRows = 20, timeoutMs = 8000, linkToMessage = true } = {}) {
   if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('Only a SELECT is allowed here');
-  await enforceVisibility(ctx, sql);
+  const runSql = await prepare(ctx, sql);
   const started = Date.now();
   let result, error = null;
   try {
-    result = await runReadOnlySql(ctx.database, sql, { maxRows, timeoutMs });
+    result = await runReadOnlySql(ctx.database, runSql, { maxRows, timeoutMs });
   } catch (err) {
     error = err.message;
   }
@@ -318,12 +330,12 @@ export default {
       async execute(input, ctx) {
         const sql = typeof input?.sql === 'string' ? input.sql : null;
         if (!sql) throw new Error('Invalid tool input: sql must be a string');
-        await enforceVisibility(ctx, sql);
+        const runSql = await prepare(ctx, sql);
         const maxRows = await getNumberSetting('max_rows_per_query', 200);
         const started = Date.now();
         let result, error = null;
         try {
-          result = await runReadOnlySql(ctx.database, sql, { maxRows });
+          result = await runReadOnlySql(ctx.database, runSql, { maxRows });
         } catch (err) {
           error = err.message;
         }

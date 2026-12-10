@@ -8,6 +8,7 @@ import { listDatabases, defaultDatabase } from '../../db.js';
 import { loadSchema } from '../../schema.js';
 import { getSetting } from '../../appDb.js';
 import { filterDatabases, allowedTableSet } from '../../access.js';
+import { financeAccess } from '../../financeAccess.js';
 import { rulesText } from '../../rules.js';
 
 const client = new Anthropic();
@@ -41,7 +42,9 @@ const DB_HINTS = {
 
 // "name (N tables): t1, t2, …" per visible database. An optional app_settings key dbinfo.<name> adds a one-line description.
 async function catalogFor(user) {
-  const key = user.role;
+  // The catalog depends on the role and on Kaleidoscope finance access (none, some projects, all).
+  const fin = await financeAccess(user);
+  const key = `${user.role}|${!fin.allowed ? 'none' : fin.projects ? 'projects' : 'all'}`;
   const hit = catalogs.get(key);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit;
   const { databases } = await listDatabases();
