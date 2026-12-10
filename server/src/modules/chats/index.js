@@ -164,7 +164,8 @@ router.post('/', async (req, res) => {
   try {
     const database = String(req.body?.database || '');
     if (!database) return res.status(400).json({ error: 'database is required' });
-    res.json({ conversation: await createConversation(req.user.id, database) });
+    const named = String(req.body?.title || '').trim().slice(0, 255);
+    res.json({ conversation: await createConversation(req.user.id, database, named && named !== 'New chat' ? named : 'New chat') });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -205,10 +206,14 @@ router.get('/:id', async (req, res) => {
 });
 
 router.post('/:id/title', async (req, res) => {
-  const conv = await ownConversation(req.user.id, req.params.id);
-  if (!conv) return res.status(404).json({ error: 'No such chat' });
-  await touchConversation(conv.id, { title: String(req.body?.title || '').slice(0, 255) || null });
-  res.json({ ok: true });
+  try {
+    const conv = await ownConversation(req.user.id, req.params.id);
+    if (!conv) return res.status(404).json({ error: 'No such chat' });
+    const title = String(req.body?.title || '').trim().slice(0, 255);
+    if (!title) return res.status(400).json({ error: 'Give the chat a name' });
+    await appPool().query('UPDATE conversations SET title = ? WHERE id = ? AND user_id = ?', [title, conv.id, req.user.id]);
+    res.json({ ok: true, title });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 router.delete('/:id', async (req, res) => {
