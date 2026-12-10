@@ -25,6 +25,7 @@ import { Router } from 'express';
 import { appPool } from '../../appDb.js';
 import { loadSchema } from '../../schema.js';
 import { canUseDatabase, allowedTableSet } from '../../access.js';
+import { financeProjects } from '../../financeAccess.js';
 import { tablesIn } from '../sql/index.js';
 import { CLARIFY_PREFIX } from '../clarify/index.js';
 import { memberGroupIds, canShareWith } from '../groups/index.js';
@@ -46,6 +47,8 @@ const wrap = (fn) => async (req, res) => {
 
 async function canSee(user, pin) {
   if (!(await canUseDatabase(user, pin.database_name))) return false;
+  // Someone limited to some projects' finances cannot tell which projects a pinned figure covers: not shown.
+  if (await financeProjects(user, pin.database_name)) return false;
   const tables = parse(pin.tables_used) || [];
   if (!tables.length) return true;
   let schema;
