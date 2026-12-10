@@ -5,6 +5,7 @@ import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
 import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, privateTables, groupedOnly } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
+import { dbLabel } from '../../dbLabels.js';
 import { tableNotes } from '../memory/index.js';
 
 const TABLE_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?/gi;
@@ -221,6 +222,7 @@ export default {
       {
         text:
           `You have read-only access to the MySQL database "${ctx.database}" through the run_sql tool. ` +
+          `People know this data as "${dbLabel(ctx.database)}": when an answer says where its figures come from, use that name, not the database name. ` +
           (linkedText ? 'Queries run against this database; the only other schema you may reference is the linked database described after the schema. ' : 'Every query runs against this database only; do not reference other schemas. ') +
           'When a question can be answered from the data, write a query, run it, and base your answer on the real results. ' +
           'Show small result sets (20 rows or fewer) as Markdown tables you write yourself. ' +

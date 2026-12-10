@@ -574,6 +574,13 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .coverage.part .coverage-bar i { background: var(--c1); }
 .coverage-note { margin-top: 4px; line-height: 1.45; }
 
+/* ---------- New-chat hand-off (modules/newchat.jsx) ---------- */
+.newchat { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.newchat-text { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.newchat-label { font-size: 12px; color: var(--muted); }
+.newchat-question { font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.newchat.started .newchat-question { color: var(--muted); }
+
 /* ---------- City map (modules/map.jsx) ---------- */
 .map-card { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 12px; }
 .map-card svg { display: block; margin-top: 4px; }

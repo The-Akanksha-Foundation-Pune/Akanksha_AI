@@ -45,11 +45,31 @@ async function fetchConversations() {
   return (d.conversations || []).map((c) => ({ id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined, messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at }))
 }
 
-async function fetchMessages(id) {
-  const r = await fetch(`/api/modules/chats/${id}`)
-  if (!r.ok) return []
-  return (await r.json()).messages || []
+// One chat with its messages. `missing` when the chat is not this person's or no longer exists (404).
+async function fetchChat(id) {
+  try {
+    const r = await fetch(`/api/modules/chats/${id}`)
+    if (r.status === 404) return { missing: true }
+    if (!r.ok) return { messages: [] }
+    const d = await r.json()
+    return { conversation: d.conversation || null, messages: d.messages || [] }
+  } catch {
+    return { messages: [] }
+  }
 }
+
+// The open chat lives in the address, as /c/<id> under the app's base path, so a reload or a copied link opens it
+// again (user request, 8 Dec 2026, "like ChatGPT"). A new chat that has not been sent yet is the bare address.
+const BASE_PATH = import.meta.env.BASE_URL.replace(/\/+$/, '')
+const chatUrl = (id) => `${BASE_PATH}/${id ? `c/${id}` : ''}`
+function chatIdFromUrl() {
+  const path = window.location.pathname
+  if (!path.startsWith(BASE_PATH)) return null
+  const m = path.slice(BASE_PATH.length).match(/^\/c\/([0-9a-f-]{36})\/?$/i)
+  return m ? m[1] : null
+}
+// Stands in for a chat named in the address until it has loaded.
+const chatPlaceholder = (id) => ({ id, title: 'Loading…', messages: undefined })
 
 export default function App() {
   const [auth, setAuth] = useState(null) // { user, mode, googleClientId, domain }
@@ -72,21 +92,36 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   const loadCredits = () => fetch('/api/modules/credits/me').then((r) => (r.ok ? r.json() : null)).then((d) => d && setCredits(d.credits)).catch(() => {})
   useEffect(() => { loadQuota(); loadCredits() }, [])
   const creditsOver = !!credits && credits.balance <= 0
-  const [conversations, setConversations] = useState(() => [newConversation()])
-  const [activeId, setActiveId] = useState(() => conversations[0].id)
+  // A chat named in the address opens at once (as a placeholder until its messages load); otherwise a new chat.
+  const [conversations, setConversations] = useState(() => {
+    const fromUrl = chatIdFromUrl()
+    return fromUrl ? [newConversation(), chatPlaceholder(fromUrl)] : [newConversation()]
+  })
+  const [activeId, setActiveId] = useState(() => chatIdFromUrl() || conversations[0].id)
   useEffect(() => {
-    fetchConversations().then((list) => setConversations((prev) => [...prev.filter((c) => c.local), ...list]))
+    // Merge the chat list in without losing what already loaded: messages fetched meanwhile, and a chat from the
+    // address that is older than the 50 the list returns.
+    fetchConversations().then((list) => setConversations((prev) => {
+      const loaded = new Map(prev.filter((c) => !c.local).map((c) => [c.id, c]))
+      const listed = new Set(list.map((c) => c.id))
+      return [
+        ...prev.filter((c) => c.local),
+        ...list.map((c) => (loaded.get(c.id)?.messages !== undefined ? { ...c, messages: loaded.get(c.id).messages } : c)),
+        ...prev.filter((c) => !c.local && !listed.has(c.id)),
+      ]
+    }))
   }, [])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
-  const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over
-  // On narrow screens the sidebar overlays the chat, so it starts closed there.
+  const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over  // On narrow screens the sidebar overlays the chat, so it starts closed there.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720)
   const [tables, setTables] = useState([])
   const [tablesError, setTablesError] = useState('')
   const [tablesLoading, setTablesLoading] = useState(false)
   const [tablesLoadedAt, setTablesLoadedAt] = useState(null)
   const [databases, setDatabases] = useState([])
+  // What people read for a database: its friendly name from the server (server/src/dbLabels.js), else the raw name.
+  const dbLabelOf = (name) => (name && databases.find((d) => d.name === name)?.label) || name || ''
   const [dbName, setDbName] = useState(() => { try { return localStorage.getItem('akanksha_ai_db') || '' } catch { return '' } })
   // Auto: the server picks the database for each new chat from its first question.
   // Only admins may choose a database by hand; everyone else always runs in Auto (user request, 24 Nov 2026).
@@ -108,8 +143,26 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   )
   useEffect(() => {
     if (!active || active.local || active.messages !== undefined) return
-    fetchMessages(active.id).then((messages) => updateConversation(active.id, (c) => ({ ...c, messages })))
+    const id = active.id
+    fetchChat(id).then((d) => {
+      if (d.missing) {
+        // Not this person's chat, or deleted: open a new chat instead, at the bare address.
+        window.history.replaceState(null, '', chatUrl(''))
+        const fresh = newConversation()
+        setConversations((prev) => [fresh, ...prev.filter((c) => c.id !== id)])
+        setActiveId(fresh.id)
+        return
+      }
+      const meta = d.conversation
+      updateConversation(id, (c) => ({ ...c, ...(meta ? { title: meta.title || c.title, database: meta.database || c.database } : {}), messages: d.messages }))
+    })
   }, [active?.id])
+
+  // Keep the address on the open chat. Moving to another chat adds a history entry, so Back returns to the last one.
+  const activeUrl = active ? chatUrl(active.local ? '' : active.id) : ''
+  useEffect(() => {
+    if (activeUrl && window.location.pathname !== activeUrl) window.history.pushState(null, '', activeUrl)
+  }, [activeUrl])
   const storedMessages = active?.messages || []
   // While the database is being picked and the chat created, nothing is in the chat yet: show the question and the spinner at once.
   const activeMessages = asking && asking.chatId === active?.id
@@ -201,6 +254,26 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     textareaRef.current?.focus()
   }
 
+  // Back and Forward: open the chat the address now names (loading it if it is not in the list), or a new chat.
+  // One listener for the app's life; it calls the latest handler, which sees the current chats.
+  const onPopRef = useRef(null)
+  useEffect(() => {
+    onPopRef.current = () => {
+      const id = chatIdFromUrl()
+      setGuideOpen(false)
+      setBoardOpen(false)
+      setAdminOpen(false)
+      if (!id) { createChat(); return }
+      if (!conversations.some((c) => c.id === id)) setConversations((prev) => [...prev, chatPlaceholder(id)])
+      setActiveId(id)
+    }
+  })
+  useEffect(() => {
+    const onPop = () => onPopRef.current?.()
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   // Sidebar shows the five most recent chats that have messages (plus the active one if it is older).
   const RECENT = 5
   const recentChats = useMemo(() => {
@@ -224,21 +297,28 @@ function ChatApp({ user, tetherUrl, onLogout }) {
 
   const stop = () => abortRef.current?.abort()
 
+  // opts.chat: send into that chat instead of the open one (a chat created in the same click, not yet in `active`).
   const send = async (textOverride, opts = {}) => {
     const text = (textOverride ?? input).trim()
     if (!text || streaming) return
-    let convId = active.id
+    const chat = opts.chat || active
+    let convId = chat.id
     setInput('')
     setStreaming(true)
     setAsking({ chatId: convId, text, at: Date.now() })
 
     // Auto mode asks the server which database fits the question: always for a new chat, and for a follow-up so the
     // chat can move when the question is about other data. Any failure keeps the chat's database (or the last one used).
-    let database = active.database || (autoDb ? '' : dbName)
+    let database = chat.database || (autoDb ? '' : dbName)
+    // From "New chat" under an answer: the database the rules named, when this person can see it; otherwise the
+    // picker chooses (opts.pick), even with Auto off, so the question does not land on the database that declined it.
+    const named = opts.database && databases.some((d) => d.name === opts.database) ? opts.database : ''
+    if (named) database = named
+    else if (opts.pick) database = chat.database || ''
     let switchDatabase = false
-    if (autoDb && (!database || !opts.keepDb)) {
+    if (!named && (autoDb || opts.pick) && (!database || !opts.keepDb)) {
       try {
-        const previous = [...(active.messages || [])].reverse().find((m) => m.role === 'user')?.content || ''
+        const previous = [...(chat.messages || [])].reverse().find((m) => m.role === 'user')?.content || ''
         const r = await fetch('/api/modules/autodb/pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, current: database, previous }) })
         const d = await r.json()
         if (r.ok && d.database && d.database !== database) {
@@ -251,7 +331,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     if (database !== dbName) setDbName(database)
 
     // First message of a browser-only chat: create it on the server and swap the id.
-    if (active.local) {
+    if (chat.local) {
       try {
         const r = await fetch('/api/modules/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database }) })
         const d = await r.json()
@@ -260,7 +340,9 @@ function ChatApp({ user, tetherUrl, onLogout }) {
         const localId = convId // captured now: the updater below runs later, after convId has been reassigned
         setConversations((prev) => prev.map((c) => (c.id === localId ? { ...c, id: serverId, local: false, database, messageCount: 0 } : c)))
         setActiveId(serverId)
+        window.history.replaceState(null, '', chatUrl(serverId)) // the new chat's address replaces the bare one
         convId = serverId
+        opts.onChatCreated?.(serverId)
       } catch (err) {
         setStreaming(false)
         setAsking(null)
@@ -271,7 +353,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
 
     const userMsg = { id: crypto.randomUUID(), role: 'user', content: text, createdAt: Date.now() }
     const assistantMsg = { id: crypto.randomUUID(), role: 'assistant', content: '', steps: [], pending: true }
-    const history = [...(active.messages || []), userMsg]
+    const history = [...(chat.messages || []), userMsg]
 
     setAsking(null)
     updateConversation(convId, (c) => ({
@@ -341,9 +423,11 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           } else if (event === 'tool') {
             if (payload.module === 'clarify') continue // shown as a dialog, not as a step
             if (payload.module === 'coverage') continue // drawn as the strip under the answer, not as a step
+            if (payload.module === 'newchat') continue // drawn as the "New chat" button under the answer, not as a step
             patchAssistant((m) => ({ steps: [...(m.steps || []), { id: payload.id, module: payload.module, tool: payload.tool, ui: payload.ui || {}, status: 'running' }] }))
           } else if (event === 'tool_result') {
             if (payload.ui?.coverage) patchAssistant((m) => ({ extras: { ...(m.extras || {}), coverage: payload.ui.coverage } }))
+            if (payload.ui?.newChat) patchAssistant((m) => ({ extras: { ...(m.extras || {}), newChat: payload.ui.newChat } }))
             patchAssistant((m) => ({
               steps: (m.steps || []).map((s) => (s.id === payload.id ? { ...s, status: payload.error ? 'error' : 'done', error: payload.error, ui: { ...s.ui, ...(payload.ui || {}) } } : s)),
             }))
@@ -367,6 +451,29 @@ function ChatApp({ user, tetherUrl, onLogout }) {
       setStreaming(false)
       abortRef.current = null
     }
+  }
+
+  // "New chat" under an answer that belongs to other records: open a fresh chat (or the empty one) and ask the
+  // question there, on the database the rules named. Once that chat exists, the answer is marked as used (here and
+  // on the server), so its button stays disabled, also when the chat is reopened.
+  const askInNewChat = (messageId, text, database) => {
+    if (streaming || !text) return
+    const sourceId = active.id
+    const markStarted = (chatId) => {
+      updateConversation(sourceId, (sc) => ({
+        ...sc,
+        messages: (sc.messages || []).map((x) => (x.id === messageId ? { ...x, extras: { ...(x.extras || {}), newChat: { ...x.extras?.newChat, startedChatId: chatId } } } : x)),
+      }))
+      fetch('/api/modules/newchat/started', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId, chatId }) }).catch(() => {})
+    }
+    const empty = conversations.find((c) => c.local && c.messages.length === 0)
+    const c = empty || newConversation()
+    if (!empty) setConversations((prev) => [c, ...prev])
+    setActiveId(c.id)
+    setGuideOpen(false)
+    setBoardOpen(false)
+    setAdminOpen(false)
+    send(text, { chat: c, database, pick: true, onChatCreated: markStarted })
   }
 
   const onKeyDown = (e) => {
@@ -411,8 +518,9 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>
           )}
           <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : active.title}</div>
-          {!adminOpen && (
-            <span className="db-picker" title={canPickDb ? 'Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.' : 'The database is picked automatically for each question.'}>
+          {/* Only admins see the database picker; for everyone else the database is always picked automatically (user request, 8 Dec 2026). */}
+          {!adminOpen && canPickDb && (
+            <span className="db-picker" title="Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.">
               <select
                 id="db-select"
                 className="db-select"
@@ -428,8 +536,6 @@ function ChatApp({ user, tetherUrl, onLogout }) {
                   }
                 }}
                 aria-label="Database"
-                disabled={!canPickDb}
-                title={canPickDb ? undefined : 'The database is picked automatically for each question'}
               >
                 <option value="__auto__">Auto</option>
                 {!(databases.some((d) => d.name === (active.database || dbName))) && (active.database || dbName) && <option value={active.database || dbName}>{active.database || dbName}</option>}
@@ -439,7 +545,8 @@ function ChatApp({ user, tetherUrl, onLogout }) {
               {dbError && <span className="error-text small">{dbError}</span>}
             </span>
           )}
-          {!adminOpen && (routing
+          {/* The model pill ("Auto · Haiku 5.5 → Sonnet 5.5") is for admins only (user request, 8 Dec 2026). */}
+          {!adminOpen && user.role === 'admin' && (routing
             ? <div className="model-pill" title={`Lookups: ${MODEL_LABELS[routing.lookup] || routing.lookup}\nAggregates: ${MODEL_LABELS[routing.aggregate] || routing.aggregate}\nAnalysis: ${MODEL_LABELS[routing.analysis] || routing.analysis}`}>Auto · {(MODEL_LABELS[routing.lookup] || routing.lookup).replace('Claude ', '')} → {(MODEL_LABELS[routing.analysis] || routing.analysis).replace('Claude ', '')}</div>
             : <div className="model-pill" title={modelId}>{MODEL_LABELS[modelId] || modelId || "Model"}</div>)}
           <OnlinePeople />
@@ -490,6 +597,8 @@ function ChatApp({ user, tetherUrl, onLogout }) {
                           <Block
                             key={i}
                             message={m}
+                            onNewChat={askInNewChat}
+                            busy={streaming}
                             onStepChange={(stepId, patch) => updateConversation(active.id, (c) => ({ ...c, messages: c.messages.map((x) => (x.id === m.id ? { ...x, steps: (x.steps || []).map((st) => (st.id === stepId ? { ...st, ...patch } : st)) } : x)) }))}
                           />
                         ))}
@@ -545,7 +654,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             <textarea
               ref={textareaRef}
               rows={1}
-              placeholder={creditsOver ? 'Your credits are over. Please ask an admin to add more.' : `Ask a question about ${active.database || (autoDb ? '' : dbName) || 'your data'}…`}
+              placeholder={creditsOver ? 'Your credits are over. Please ask an admin to add more.' : `Ask a question about ${dbLabelOf(active.database || (autoDb ? '' : dbName)) || 'your data'}…`}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}

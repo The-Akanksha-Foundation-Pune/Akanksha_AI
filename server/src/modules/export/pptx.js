@@ -80,7 +80,8 @@ function sections(markdown) {
       if (t.type === 'paragraph' || t.type === 'text') {
         const text = plain(t.tokens || [{ type: 'text', text: t.text }]);
         // the note the app adds when a chat moves to another database is not part of the answer
-        if (!text || /^Switched to the .+ database for this question\.?$/i.test(text)) continue;
+        // (old wording "the X database", and since 8 Dec 2026 the friendly name: "Switched to Donor Relations Data")
+        if (!text || /^Switched to (the .+ database|.+) for this question\.?$/i.test(text)) continue;
         // "**How this was worked out**" with the text on the next line, no blank line between: Markdown makes
         // that one paragraph, but it is a title and its text. Bold words inside a sentence are not a title.
         const next = t.tokens?.[1];

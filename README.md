@@ -86,6 +86,7 @@ server/   Express API
   src/modules/quota/    prompt limits per role
   src/modules/chats/    server-side chats, summaries, answer reuse
   src/modules/router/   cheap classifier that picks the model per question
+  src/modules/newchat/  "New chat" button when a question belongs to another database
   src/modules/memory/   user preferences and table notes
   src/access.js         role visibility of databases and tables
   src/appDb.js        app-database helpers and cached app_settings
