@@ -196,7 +196,19 @@
       "reference_sql": "SELECT ROUND(SUM(Amount)) AS akanksha_budget FROM donor WHERE Year = 'FY 2027' AND Donor = '#Akanksha'",
       "expect": {},
       "uses_tables": ["donor"],
-      "why": "FY 2026-27 is stored as 'FY 2027'. Awaiting the finance team (asked 9 Dec 2026): donor gives ₹134.9 crore for #Akanksha FY 2027, orgwise_budget ₹118.0 crore, and Prism usually reads orgwise_budget. Until they say which is right, a failure here is not a Prism fault; once they answer, add a rule to RULES.md and fix this reference."
+      "avoids_tables": ["orgwise_budget"],
+      "why": "FY 2026-27 is stored as 'FY 2027'. donor gives ₹134.9 crore for #Akanksha FY 2027 and orgwise_budget ₹118.0 crore (9 Dec 2026), and Prism used to read orgwise_budget. The user decided on 9 Dec 2026 that budget figures come from donor (RULES.md, Budget), and on 10 Dec 2026 'same as Kaleidoscope', whose budget figures all come from donor. The finance team was also asked which table is official; if they name orgwise_budget, change RULES.md and the budget cases together."
+    },
+    {
+      "id": "budget-by-owner-fy27",
+      "tags": ["budget", "awaiting-finance"],
+      "database": "Budget",
+      "question": "How is the own-funds (#Akanksha) budget for FY 2026-27 split between budget owners?",
+      "reference_sql": "SELECT TRIM(SUBSTRING(Entity, LOCATE(' ', Entity) + 1)) AS owner, ROUND(SUM(Amount)) AS budget FROM donor WHERE Year = 'FY 2027' AND Donor = '#Akanksha' GROUP BY owner ORDER BY budget DESC",
+      "expect": { "label_column": "owner", "columns": ["budget"] },
+      "uses_tables": ["donor"],
+      "avoids_tables": ["orgwise_budget"],
+      "why": "Until 10 Dec 2026 RULES.md called orgwise_budget the budget by owner, so owner questions could be answered from it, and its owners add up to ₹16.9 crore less than the own-funds total in donor (one owner has 60 more lines in donor, FY 2027 on 9 Dec). User decision 10 Dec 2026, 'same as Kaleidoscope': every budget figure, by owner included, comes from donor. The owner is Entity (employee code, then name) and is set only on own-funds lines."
     },
     {
       "id": "consultant-auto-picks-mgmt",

@@ -268,13 +268,20 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - `historical_employees` is the only `AFDW` table that can be read from `IT_helpdesk`. For a
     question that is only about staff, with no tickets in it, follow the staff rule above.
 
-- **Budget.** Budget figures (the budget for a year, per donor, for #Akanksha's own funds, for a cost
-  centre or account, and funded versus unfunded) are answered from the `donor` table in the `Budget`
-  database. Do not use `orgwise_budget` for them: it gives a different total for the same year (on
-  9 Dec 2026, #Akanksha FY 2027 was ₹118.0 crore there and ₹134.9 crore in `donor`).
+- **Budget.** Budget figures (the budget for a year, per donor, for #Akanksha's own funds, per budget
+  owner, for a cost centre or account, and funded versus unfunded) are answered from the `donor`
+  table in the `Budget` database. Never use `orgwise_budget`, not even for the budget by owner: it
+  gives a different total for the same year (on 9 Dec 2026, #Akanksha FY 2027 was ₹118.0 crore there
+  and ₹134.9 crore in `donor`).
   - Financial years are stored by the year they end: "FY 2027" is April 2026 to March 2027, so
     "FY 2026-27" or "FY 26-27" means `Year = 'FY 2027'`. Say which year label you used.
   - `#Akanksha` is Akanksha's own funds, not an outside donor.
+  - The **budget owner** is the person in `Entity`: an employee code, then the name (write the name).
+    Owners are recorded only on own-funds lines. For the budget by owner, group the
+    `Donor = '#Akanksha'` lines by `Entity`, so the owners add up to the own-funds total, and say
+    that the breakdown covers own funds only: on donor-funded lines `Entity` names the donor.
+  - Spending (`expense_new`) has no owner column. If asked for spending by owner, say it is not
+    recorded that way.
 
 - **Visits.** Any question about visits (IT visits, school visits by the technology team, who
   visited which school and when, what was found on a visit, schools not visited for a while) is
@@ -342,9 +349,11 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   how much of a budget is used (overall, or by donor, cost centre, account or location) are
   answered from the `Budget` database. Vouchers, their approvals and vendor payments stay with
   `Finance`.
-  - `donor` holds the budget lines by donor, `orgwise_budget` the organisation-wise budget by
-    budget owner, and `expense_new` every accounting entry from April 2025, one row per voucher
-    line. `budget_etl_metadata` records when the figures were last loaded: say how recent they are.
+  - `donor` holds the budget lines by donor (own-funds lines also carry the budget owner), and
+    `expense_new` every accounting entry from April 2025, one row per voucher line. Every budget
+    figure, by owner included, comes from `donor`; `orgwise_budget` is never used (see the Budget
+    rule above). `budget_etl_metadata` records when the figures were last loaded: say how recent
+    they are.
   - **Years are labelled by the year they end**: `Year` = `FY 2027` is April 2026 to March 2027,
     that is FY 2026-27, and `FY 2026` is FY 2025-26. This is one year apart from `fy` in
     `dr_workspace`, where FY 2026-27 is `2026`. Always write a year as "FY 2026-27".
