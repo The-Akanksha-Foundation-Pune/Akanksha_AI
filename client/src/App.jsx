@@ -834,7 +834,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
           <div className="brand"><PrismMark size={34} mode={streaming ? 'loop' : 'once'} />Prism</div>
           <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">‹</button>
         </div>
-        <button className="new-chat" onClick={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); createChat() }}>＋ New chat</button>
+        <button className="new-chat" onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); createChat() }}>＋ New chat</button>
         <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setGuideOpen(true) }}>What can I ask?</button>
         <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setFilesOpen(false); setArtifactsOpen(false); setBoardOpen(true) }}>Team board</button>
         <button type="button" className={`guide-link ${filesOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setArtifactsOpen(false); setFilesOpen(true) }}>My Files</button>
@@ -849,7 +849,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
               <div className="conv-heading">{g.heading}</div>
               {g.chats.map((c) => {
                 const status = chatStatus(c, { runningId, seen, viewing: chatOpen && c.id === active.id })
-                const openChat = () => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }
+                const openChat = () => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }
                 return (
                   <div key={c.id} className={`conv-item ${c.id === active.id ? 'active' : ''}`}>
                     {editing?.id === c.id ? (
