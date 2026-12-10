@@ -3,7 +3,7 @@ import { appPool, appWrite } from '../../appDb.js';
 
 let pricingCache = { at: 0, rows: [] };
 
-async function priceFor(model) {
+export async function priceFor(model) {
   if (Date.now() - pricingCache.at > 5 * 60_000) {
     try {
       const [rows] = await appPool().query('SELECT model, input_per_mtok, cache_read_per_mtok, cache_write_per_mtok, output_per_mtok FROM model_pricing WHERE effective_from <= CURDATE() ORDER BY effective_from DESC');
@@ -34,6 +34,7 @@ export default {
         const model = r.response?.model || ctx.model;
         const cost = costOf(u, await priceFor(model));
         total += cost;
+        if (ctx.eval) continue; // eval runs (`npm run eval`) keep their cost in the eval report, not in people's usage
         appWrite(
           `INSERT INTO api_requests (message_id, conversation_id, user_id, database_name, model, effort, round_no, stop_reason,
              input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, thinking_tokens, cost_usd, latency_ms, error)

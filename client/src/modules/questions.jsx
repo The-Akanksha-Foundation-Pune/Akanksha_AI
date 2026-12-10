@@ -1,9 +1,11 @@
 // Admin > Questions: who asked what, and what Prism answered. Super admins only (the server refuses everyone
-// else). Read-only: nothing here changes a chat. The list shows one row per answer; a row opens the whole
+// else). Nothing here changes a chat; "Mark as wrong" files a wrong-answer report (reports.jsx). The list shows one row per answer; a row opens the whole
 // question and answer with the queries that were run and what each model call cost.
 import { Fragment, useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import ExpandableTable from './expandTable.jsx'
+import { MarkWrong } from './reports.jsx'
 
 const money = (v) => (v == null ? '' : `$${Number(v).toFixed(4)}`)
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '')
@@ -17,7 +19,7 @@ function Rating({ value }) {
   return null
 }
 
-function Detail({ id, onClose }) {
+function Detail({ id, rating, onClose }) {
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -49,7 +51,7 @@ function Detail({ id, onClose }) {
       <div className="q-block">
         <div className="q-label">Answer{a.status !== 'complete' && <span className="pill">{a.status === 'streaming' ? 'not finished' : a.status}</span>}</div>
         {a.content?.trim()
-          ? <div className="q-answer markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{a.content}</ReactMarkdown></div>
+          ? <div className="q-answer markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ExpandableTable }}>{a.content}</ReactMarkdown></div>
           : <div className="muted small">No answer was saved{a.error ? `: ${a.error}` : '. The reply was cut off before it finished.'}</div>}
       </div>
       {d.queries.length > 0 && (
@@ -63,6 +65,7 @@ function Detail({ id, onClose }) {
           ))}
         </details>
       )}
+      {a.content?.trim() && !CLARIFY.test(a.content) && <MarkWrong key={id} messageId={id} rating={rating} />}
       {d.calls.length > 0 && (
         <div className="muted small">
           {d.calls.length} model {d.calls.length === 1 ? 'call' : 'calls'} · {[...new Set(d.calls.map((c) => modelName(c.model)))].join(', ')}
@@ -143,7 +146,7 @@ export default function QuestionsPanel() {
                   <td className="num">{money(r.cost_usd)}</td>
                   <td><Rating value={r.rating} /></td>
                 </tr>
-                {open === r.id && <tr className="q-open"><td colSpan={7}><Detail id={r.id} onClose={() => setOpen(null)} /></td></tr>}
+                {open === r.id && <tr className="q-open"><td colSpan={7}><Detail id={r.id} rating={r.rating} onClose={() => setOpen(null)} /></td></tr>}
                 </Fragment>
               ))}
             </tbody>

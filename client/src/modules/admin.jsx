@@ -7,6 +7,9 @@ import TableNotesPanel from './tablenotes.jsx'
 import GlossaryAdmin from './glossaryAdmin.jsx'
 import GiveAccess from './access.jsx'
 import QuestionsPanel from './questions.jsx'
+import AccuracyPanel from './accuracy.jsx'
+import ReportsPanel from './reports.jsx'
+import NightlyReview from './nightlyReview.jsx'
 
 const money = (v) => `$${Number(v || 0).toFixed(v >= 10 ? 2 : 4)}`
 const num = (v) => Number(v || 0).toLocaleString()
@@ -19,6 +22,7 @@ const TABS = [
   { id: 'limits', label: 'Limits & credits', about: 'How much each person may use: prompts per day and hour, and dollar credit.' },
   { id: 'data', label: 'Data access', about: 'Which tables Prism may read at all, and what each role is allowed to see.' },
   { id: 'knowledge', label: 'Knowledge', about: 'What Prism has been taught: approved example queries, definitions, notes about tables and confirmed findings.' },
+  { id: 'accuracy', label: 'Accuracy', about: 'Test questions with known answers, asked through Prism after each change, to see whether answers are right and stay right.' },
   { id: 'usage', label: 'Usage detail', about: 'Cost by person and by model, and the slowest and failed queries.' },
   { id: 'questions', label: 'Questions', about: 'What each person asked Prism and what it answered. Super admins only.', superOnly: true },
   { id: 'settings', label: 'Settings', about: 'Which model answers, how answers behave, and when the Overview shows a warning.' },
@@ -287,9 +291,13 @@ export default function AdminPage({ user, databases }) {
           </div>
         )}
 
+        {tab === 'accuracy' && user.isSuperAdmin && <ReportsPanel />}
+        {tab === 'accuracy' && user.isSuperAdmin && <NightlyReview />}
+        {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Nightly review']} title="Nightly review settings" />}
+        {tab === 'accuracy' && <AccuracyPanel />}
         {tab === 'questions' && user.isSuperAdmin && <QuestionsPanel />}
 
-        {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Voice', 'Alerts']} title="Settings" />}
+        {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Voice', 'Launch film', 'Alerts']} title="Settings" />}
       </div>
     </div>
   )

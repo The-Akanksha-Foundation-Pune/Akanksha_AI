@@ -13,16 +13,19 @@ export async function loadSchema(database = defaultDatabase(), force = false) {
     [database],
   );
   const [colRows] = await pool.query(
-    `SELECT TABLE_NAME AS tbl, COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS \`key\`
+    `SELECT TABLE_NAME AS tbl, COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS \`key\`, COLLATION_NAME AS coll
        FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = ?
       ORDER BY TABLE_NAME, ORDINAL_POSITION`,
     [database],
   );
   const byTable = new Map(
-    tableRows.map((t) => [t.name, { name: t.name, type: t.type === 'VIEW' ? 'view' : 'table', rows: t.type === 'VIEW' ? null : Number(t.rows ?? 0), columns: [], indexes: [] }]),
+    tableRows.map((t) => [t.name, { name: t.name, type: t.type === 'VIEW' ? 'view' : 'table', rows: t.type === 'VIEW' ? null : Number(t.rows ?? 0), columns: [], indexes: [], collation: null }]),
   );
   for (const c of colRows) byTable.get(c.tbl)?.columns.push({ name: c.name, type: c.type, key: c.key });
+  // Collation of the table's text columns (the first one found; on 9 Dec 2026 no table mixed two). Joining text
+  // columns of two tables with different collations fails, which was the second most common query error.
+  for (const c of colRows) { const t = byTable.get(c.tbl); if (t && c.coll && !t.collation) t.collation = c.coll; }
   // Secondary indexes (column lists in index order); optional, the schema still loads without them.
   try {
     const [idxRows] = await pool.query(

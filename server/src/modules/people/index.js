@@ -9,6 +9,7 @@
 // nothing here is sent to Claude, counted against credit, or shown on the Admin page.
 import { Router } from 'express';
 import { appPool } from '../../appDb.js';
+import { addGroupRoutes, groupListFor, groupUnreadFor } from './groupChat.js';
 
 // A person is online while their last report is newer than this. The browser reports every 20 seconds, and
 // browsers slow timers in background tabs to about once a minute.
@@ -75,7 +76,7 @@ router.post('/presence', wrap(async (req, res) => {
       ORDER BY COALESCE(u.name, u.email), u.id`,
     [ONLINE_SECONDS, me],
   );
-  res.json({ online: rows.map(person), unread: await unreadFor(me) });
+  res.json({ online: rows.map(person), unread: await unreadFor(me), groups: await groupUnreadFor(me) });
 }));
 
 // Tab closed or signed out: go offline at once instead of timing out.
@@ -122,7 +123,7 @@ router.get('/list', wrap(async (req, res) => {
       };
     })
     .sort((a, b) => Number(b.online) - Number(a.online) || (b.last?.id || 0) - (a.last?.id || 0) || a.name.localeCompare(b.name));
-  res.json({ people });
+  res.json({ people, groups: await groupListFor(me) });
 }));
 
 // A conversation. Reading it marks the other person's messages as read.
@@ -170,5 +171,8 @@ router.post('/chat/:id', wrap(async (req, res) => {
   const [[row]] = await appPool().query('SELECT id, sender_id, body, sent_at FROM direct_messages WHERE id = ?', [r.insertId]);
   res.status(201).json({ message: message(row, me) });
 }));
+
+// Group chats: GET and POST /group/:id (groupChat.js).
+addGroupRoutes(router, { wrap, HttpError, ONLINE, ONLINE_SECONDS, MAX_MESSAGE, PAGE });
 
 export default { name: 'people', order: 90, routes: router };

@@ -123,3 +123,55 @@ template are in `deploy/`.
 npm run check --prefix server    # every server file parses
 npm run smoke --prefix server    # starts the server and checks health, auth refusals, the page
 ```
+
+### Nightly answer review
+
+Every night at 1:30 am (India time) Prism checks the previous day's answers (migration 019): automatic checks
+(failed queries, empty answers, known rule breaks, figures not in the query results), then a model reads each
+answer against its own query results and the rules. Answers it thinks are wrong go into Admin > Accuracy >
+Reported answers; the day's mistakes become suggested rules in Admin > Accuracy > Nightly review, which change
+nothing until a super admin approves them. About a cent per answer. A summary is emailed after each night's run
+(to `review.email_to`, default vivek.singh@akanksha.org) when the `.env` has `SMTP_SERVER`, `SMTP_PORT`,
+`SMTP_USERNAME` and `SMTP_PASSWORD`.
+
+```bash
+npm run review --prefix server -- --date 2026-12-09 --limit 10 --dry   # try it: prints findings, saves nothing
+```
+
+### Wrong-answer reports
+
+A thumbs down asks what was wrong (a short list of reasons and "what should it have said?"), and a super
+admin can mark any answer wrong from Admin > Questions. Both land in Admin > Accuracy > Reported answers
+(migration 018), where a super admin writes the right answer and a reference SELECT, tests it, and adds the
+question to the eval set. `npm run eval` then asks those questions too (cases `report-<id>`, tag `reported`;
+`--no-saved` to leave them out).
+
+### Grounding check
+
+After each answer the server looks for every figure Prism wrote in the query results it actually got
+(`server/src/numberCheck.js`, no model call, no cost). A figure it cannot find, such as a total added up
+by hand or a misread value, is listed in a small note under the answer so the reader checks it. Years,
+dates and whole numbers up to 12 are not checked. Setting `numbers.check` (Admin > Settings > Answers):
+`everyone` (default), `admins`, `off`. Tests: `node server/src/numberCheck.test.mjs`.
+
+It is a deterministic output guardrail. Other names for the same idea:
+
+- **Faithfulness check** or **attribution check**: does every claim trace back to a source?
+- **Hallucination detection**: catching figures the model made up.
+- **Numeric fact verification**: the same idea limited to numbers, which is what Prism's check does.
+
+### Answer accuracy (eval set)
+
+`server/eval/cases.json` holds test questions with a reference SELECT that works out the right answer
+from the live data. `npm run eval` asks each one through the real chat pipeline and checks the answer
+(figures, tables used, whether it asked first, declined, or kept private data out). Model calls are paid,
+about $0.05 a question; results go to `eval_runs` / `eval_results` (migration 015, Admin > Accuracy) and
+to `server/eval/reports/`.
+
+```bash
+npm run eval --prefix server -- --reference-only        # free: checks every reference query still runs
+npm run eval --prefix server                            # all cases, models chosen by the router
+npm run eval --prefix server -- --tag raz --repeat 3    # one topic, each question 3 times
+npm run eval --prefix server -- --case staff-attrition-2025 --model claude-sonnet-5-5 --effort low --label "try low effort"
+node server/eval/score.test.mjs                         # the scoring rules themselves
+```

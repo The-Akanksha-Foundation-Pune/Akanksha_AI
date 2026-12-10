@@ -1,22 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { MESSAGE_ACTIONS, MESSAGE_BLOCKS } from './modules/index.jsx'
 import StepsBlock from './modules/steps.jsx'
 import { fetchMe, logout, SignIn, UserChip } from './modules/auth.jsx'
 import AdminPage from './modules/admin.jsx'
-import PreferencesPanel from './modules/preferences.jsx'
+import UserSettings from './modules/userSettings.jsx'
+import Icon from './modules/icons.jsx'
 import PrismMark from './modules/PrismMark.jsx'
 import Guide from './modules/guide.jsx'
+import IntroFilm, { shownThisVisit, markShownThisVisit } from './modules/intro.jsx'
 import OnlinePeople from './modules/people.jsx'
+import ThemeSwitch from './modules/theme.jsx'
 import AnswerMeta from './modules/answerMeta.jsx'
 import PromptFooter from './modules/promptFooter.jsx'
-import ClarifyDialog from './modules/clarify.jsx'
-import BoardPage from './modules/boards.jsx'
+import ClarifyDialog, { isClarifyReply } from './modules/clarify.jsx'
+import BoardPage, { ShareChatButton } from './modules/boards.jsx'
+import ArtifactsPage from './modules/artifacts.jsx'
 import VoiceButton from './modules/voice.jsx'
+import ExpandableTable from './modules/expandTable.jsx'
+import FilesPage from './modules/files.jsx'
 import './App.css'
 
 const STORAGE_KEY = 'akanksha_ai_conversations'
+const markdownComponents = { table: ExpandableTable }
 const MODEL_LABELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-fable-5-1': 'Claude Fable 5.1' }
 
 // Starter questions on the empty chat (user request, 24 Nov 2026): real analysis questions on assessments,
@@ -42,7 +49,11 @@ async function fetchConversations() {
   const r = await fetch('/api/modules/chats')
   if (!r.ok) return []
   const d = await r.json()
-  return (d.conversations || []).map((c) => ({ id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined, messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at }))
+  return (d.conversations || []).map((c) => ({
+    id: c.id, title: c.title, database: c.database_name, model: c.model, messages: undefined,
+    messageCount: Number(c.message_count) || 0, updatedAt: c.updated_at,
+    lastMessageId: c.last_message_id || null, lastRole: c.last_role || null, needsInput: !!Number(c.needs_input),
+  }))
 }
 
 // One chat with its messages. `missing` when the chat is not this person's or no longer exists (404).
@@ -68,22 +79,111 @@ function chatIdFromUrl() {
   const m = path.slice(BASE_PATH.length).match(/^\/c\/([0-9a-f-]{36})\/?$/i)
   return m ? m[1] : null
 }
-// Stands in for a chat named in the address until it has loaded.
-const chatPlaceholder = (id) => ({ id, title: 'Loading…', messages: undefined })
+// Stands in for a chat opened by its id (from the address, Back/Forward or My Files) until it has loaded.
+const chatPlaceholder = (id) => ({ id, title: 'Chat', messages: undefined, messageCount: 1 })
+
+// Sidebar dot. Prism has no permission prompt, so orange is only a clarifying question still waiting
+// for an answer. Green is this tab's live reply. Blue is a finished reply in a chat that is not open.
+const CLARIFY_PREFIX = 'To answer this I need a few details:'
+const SEEN_KEY = 'akanksha_ai_chat_seen'
+const STATUS_TIP = {
+  running: 'Prism is answering this chat',
+  attention: 'Prism is waiting for your answer',
+  unread: 'New reply you have not opened',
+  idle: 'Nothing waiting in this chat',
+}
+
+function readSeen(userId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    return all[userId] && typeof all[userId] === 'object' ? all[userId] : null
+  } catch { return null }
+}
+
+function writeSeen(userId, map) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}')
+    all[userId] = map
+    localStorage.setItem(SEEN_KEY, JSON.stringify(all))
+  } catch { /* the dots still work for this visit */ }
+}
+
+// The chat that was open, per person, so a refresh comes back to it instead of a new chat (user request, 9 Dec 2026).
+const SETTINGS_TAB_KEY = 'akanksha_ai_settings_tab'
+const ACTIVE_KEY = 'akanksha_ai_active_chat'
+function readActive(userId) {
+  try { const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}'); return typeof all[userId] === 'string' ? all[userId] : null } catch { return null }
+}
+function writeActive(userId, id) {
+  try {
+    const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}')
+    if (id) all[userId] = id; else delete all[userId]
+    localStorage.setItem(ACTIVE_KEY, JSON.stringify(all))
+  } catch { /* a refresh then starts a new chat, as before */ }
+}
+
+function lastTurn(c) {
+  if (c.messages) {
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      const m = c.messages[i]
+      if (m.role === 'user' || m.role === 'assistant') return m
+    }
+    return null
+  }
+  if (!c.lastMessageId) return null
+  return { id: c.lastMessageId, role: c.lastRole, pending: false, content: '', clarify: c.needsInput }
+}
+
+function needsAttention(c) {
+  const last = lastTurn(c)
+  if (!last || last.pending || last.role !== 'assistant') return false
+  return !!last.clarify || String(last.content || '').includes(CLARIFY_PREFIX)
+}
+
+function chatStatus(c, { runningId, seen, viewing }) {
+  if (runningId && c.id === runningId) return 'running'
+  if (needsAttention(c)) return 'attention'
+  const last = lastTurn(c)
+  if (!viewing && seen && last && last.role === 'assistant' && !last.pending && Object.prototype.hasOwnProperty.call(seen, c.id) && seen[c.id] !== last.id) return 'unread'
+  return 'idle'
+}
+
+// same rule as the server's (routes/chat.js): the first question, cut at a whole word
+const chatTitle = (q) => { const t = String(q || '').replace(/\s+/g, ' ').trim(); if (t.length <= 80) return t; const cut = t.slice(0, 79); const sp = cut.lastIndexOf(' '); return `${cut.slice(0, sp > 40 ? sp : 79).replace(/[\s,;:.-]+$/, '')}…` }
 
 export default function App() {
   const [auth, setAuth] = useState(null) // { user, mode, googleClientId, domain }
   useEffect(() => { fetchMe().then(setAuth) }, [])
+  const [film, setFilm] = useState(null) // launch film over the app: 'again' (once per visit) or 'manual' (from the guide)
+  const userId = auth?.user?.id
+  const intro = auth?.user ? auth.intro : null // { watched, hidden }, or null when the film is off
+  useEffect(() => {
+    if (!userId || !intro || !intro.watched || intro.hidden || shownThisVisit(userId)) return
+    markShownThisVisit(userId)
+    setFilm('again')
+  }, [userId, intro])
   if (!auth) return <div className="signin"><div className="muted">Loading…</div></div>
-  if (!auth.user) return <SignIn info={auth} onSignedIn={(user) => setAuth({ ...auth, user })} />
-  return <ChatApp key={auth.user.id} user={auth.user} tetherUrl={auth.tetherUrl} onLogout={async () => { await logout(); setAuth({ ...auth, user: null }) }} />
+  // Dev sign-in answers with the user only, so /me is read again for the rest (the film, the Tether link).
+  if (!auth.user) return <SignIn info={auth} onSignedIn={(user) => { setAuth({ ...auth, user }); fetchMe().then((me) => me.user && setAuth(me)) }} />
+  // Never watched: the film is the whole page until it ends. The app is not drawn behind it.
+  if (intro && !intro.watched && !intro.hidden) {
+    return <IntroFilm mode="first" onDone={(watched) => { markShownThisVisit(userId); setAuth({ ...auth, intro: watched ? { ...intro, watched: true } : null }) }} />
+  }
+  return (
+    <>
+      <ChatApp key={auth.user.id} user={auth.user} tetherUrl={auth.tetherUrl} onWatchFilm={() => setFilm('manual')} onLogout={async () => { await logout(); setFilm(null); setAuth({ ...auth, user: null }) }} />
+      {film && <IntroFilm mode={film} onDone={() => setFilm(null)} />}
+    </>
+  )
 }
 
-function ChatApp({ user, tetherUrl, onLogout }) {
+function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
   const [adminOpen, setAdminOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
-  const [prefsOpen, setPrefsOpen] = useState(false)
+  const [settings, setSettings] = useState(null) // the Settings page behind the gear: null, or the id of the section that is open
   const [boardOpen, setBoardOpen] = useState(false) // the team board of pinned answers
+  const [artifactsOpen, setArtifactsOpen] = useState(false) // pages made from answers
+  const [filesOpen, setFilesOpen] = useState(false) // My Files: downloads kept for this person
   const [fact, setFact] = useState(null) // today's fact from the records, shown on the empty chat
   useEffect(() => { fetch('/api/modules/daily/today').then((r) => (r.ok ? r.json() : null)).then((d) => d?.fact && setFact(d.fact)).catch(() => {}) }, [])
   const [quota, setQuota] = useState(null)
@@ -92,28 +192,48 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   const loadCredits = () => fetch('/api/modules/credits/me').then((r) => (r.ok ? r.json() : null)).then((d) => d && setCredits(d.credits)).catch(() => {})
   useEffect(() => { loadQuota(); loadCredits() }, [])
   const creditsOver = !!credits && credits.balance <= 0
-  // A chat named in the address opens at once (as a placeholder until its messages load); otherwise a new chat.
+  // The chat to open first: one named in the address (/c/<id>) opens at once, as a placeholder until its messages
+  // load; otherwise the chat that was open before the last refresh, once the list confirms it still exists.
   const [conversations, setConversations] = useState(() => {
     const fromUrl = chatIdFromUrl()
     return fromUrl ? [newConversation(), chatPlaceholder(fromUrl)] : [newConversation()]
   })
   const [activeId, setActiveId] = useState(() => chatIdFromUrl() || conversations[0].id)
+  const [seen, setSeen] = useState(() => readSeen(user.id))
+  const restoreId = useRef(chatIdFromUrl() ? null : readActive(user.id)) // read once at mount: the effect below clears the stored id while the blank chat is open
   useEffect(() => {
-    // Merge the chat list in without losing what already loaded: messages fetched meanwhile, and a chat from the
-    // address that is older than the 50 the list returns.
-    fetchConversations().then((list) => setConversations((prev) => {
-      const loaded = new Map(prev.filter((c) => !c.local).map((c) => [c.id, c]))
-      const listed = new Set(list.map((c) => c.id))
-      return [
-        ...prev.filter((c) => c.local),
-        ...list.map((c) => (loaded.get(c.id)?.messages !== undefined ? { ...c, messages: loaded.get(c.id).messages } : c)),
-        ...prev.filter((c) => !c.local && !listed.has(c.id)),
-      ]
-    }))
-  }, [])
+    fetchConversations().then((list) => {
+      // Merge the list in without losing what already loaded: messages fetched meanwhile, and a chat from the
+      // address that is older than the 50 the list returns.
+      setConversations((prev) => {
+        const loaded = new Map(prev.filter((c) => !c.local).map((c) => [c.id, c]))
+        const listed = new Set(list.map((c) => c.id))
+        return [
+          ...prev.filter((c) => c.local),
+          ...list.map((c) => (loaded.get(c.id)?.messages !== undefined ? { ...c, messages: loaded.get(c.id).messages } : c)),
+          ...prev.filter((c) => !c.local && !listed.has(c.id)),
+        ]
+      })
+      // Back to the chat that was open before the refresh, if it still exists; its address replaces the bare one.
+      const stored = restoreId.current
+      if (stored && list.some((c) => c.id === stored)) {
+        window.history.replaceState(null, '', chatUrl(stored))
+        setActiveId(stored)
+      }
+      setSeen((prev) => {
+        if (prev) return prev
+        const next = {}
+        for (const c of list) if (c.lastMessageId) next[c.id] = c.lastMessageId
+        writeSeen(user.id, next)
+        return next
+      })
+    })
+  }, [user.id])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
-  const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over  // On narrow screens the sidebar overlays the chat, so it starts closed there.
+  const [runningId, setRunningId] = useState(null) // the chat whose reply is in flight in this tab
+  const [asking, setAsking] = useState(null) // the question just sent, shown with the spinner until the chat's own messages take over
+  // On narrow screens the sidebar overlays the chat, so it starts closed there.
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 720)
   const [tables, setTables] = useState([])
   const [tablesError, setTablesError] = useState('')
@@ -135,22 +255,26 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   const [selected, setSelected] = useState(() => new Set())
   const abortRef = useRef(null)
   const bottomRef = useRef(null)
+  const messagesRef = useRef(null)
+  const stickToBottom = useRef(true)
+  const scrollingToBottom = useRef(false)
+  const userScrolling = useRef(false)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const textareaRef = useRef(null)
 
   const active = useMemo(
     () => conversations.find((c) => c.id === activeId) || conversations[0],
     [conversations, activeId],
   )
+  // Remember the open chat for the next refresh; a new, unsent chat clears it so "New chat" then refresh stays new.
+  useEffect(() => { if (active) writeActive(user.id, active.local ? null : active.id) }, [active?.id, active?.local, user.id])
   useEffect(() => {
     if (!active || active.local || active.messages !== undefined) return
     const id = active.id
     fetchChat(id).then((d) => {
       if (d.missing) {
-        // Not this person's chat, or deleted: open a new chat instead, at the bare address.
-        window.history.replaceState(null, '', chatUrl(''))
-        const fresh = newConversation()
-        setConversations((prev) => [fresh, ...prev.filter((c) => c.id !== id)])
-        setActiveId(fresh.id)
+        // Not this person's chat, or deleted (opened from its address, Back/Forward or My Files).
+        updateConversation(id, (c) => ({ ...c, messages: [], title: c.title === 'Chat' ? 'Chat no longer available' : c.title }))
         return
       }
       const meta = d.conversation
@@ -163,6 +287,58 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   useEffect(() => {
     if (activeUrl && window.location.pathname !== activeUrl) window.history.pushState(null, '', activeUrl)
   }, [activeUrl])
+
+  // Files already kept for this chat, so an answer shows them again after a reload.
+  useEffect(() => {
+    const id = active?.id
+    if (!id || active.local || !active.messages) return undefined
+    let live = true
+    fetch(`/api/modules/files?conversationId=${encodeURIComponent(id)}`).then(async (r) => {
+      if (!r.ok || !live) return
+      const d = await r.json().catch(() => ({}))
+      if (!live || !d.files) return
+      const byMessage = new Map()
+      for (const file of d.files) {
+        if (!byMessage.has(file.messageId)) byMessage.set(file.messageId, [])
+        byMessage.get(file.messageId).push(file)
+      }
+      updateConversation(id, (c) => ({
+        ...c,
+        messages: (c.messages || []).map((m) => {
+          const next = byMessage.get(m.id)
+          if (!next && !m.files?.length) return m
+          return { ...m, files: next }
+        }),
+      }))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [active?.id, active?.messages?.length, filesOpen])
+
+  // Settings (user request, 9 Dec 2026: one place behind a gear for what a person sets for themselves).
+  // `tab` opens one section, as the Team board's "Manage groups" does; without it, the section last looked at.
+  const openSettings = (tab) => {
+    let last = null
+    try { last = localStorage.getItem(SETTINGS_TAB_KEY) } catch { /* the first section */ }
+    setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false)
+    setSettings(tab || last || 'preferences')
+    loadQuota(); loadCredits()
+  }
+  const showSettingsTab = (tab) => {
+    try { localStorage.setItem(SETTINGS_TAB_KEY, tab) } catch { /* not remembered */ }
+    setSettings(tab)
+  }
+  const toggleSettings = () => (settings ? setSettings(null) : openSettings())
+
+  const openChat = (id) => {
+    if (!id) return
+    setSettings(null)
+    setFilesOpen(false)
+    setGuideOpen(false)
+    setBoardOpen(false)
+    setAdminOpen(false)
+    setConversations((prev) => (prev.some((c) => c.id === id) ? prev : [chatPlaceholder(id), ...prev]))
+    setActiveId(id)
+  }
   const storedMessages = active?.messages || []
   // While the database is being picked and the chat created, nothing is in the chat yet: show the question and the spinner at once.
   const activeMessages = asking && asking.chatId === active?.id
@@ -226,9 +402,70 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   }
 
 
+  const pinToBottom = () => {
+    const el = messagesRef.current
+    if (!el || !stickToBottom.current) return
+    el.scrollTop = el.scrollHeight
+  }
+
+  // Follow new text only while the reader is already at the bottom. Scrolling up
+  // shows the arrow and leaves the place they stopped. Pin before paint so opening
+  // a chat does not flash the arrow.
+  useLayoutEffect(() => {
+    stickToBottom.current = true
+    setShowScrollBottom(false)
+    const el = messagesRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [active?.id])
+
+  useLayoutEffect(() => {
+    pinToBottom()
+  }, [activeMessages, streaming, active?.id])
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [active?.messages, streaming])
+    const root = messagesRef.current
+    const inner = root?.querySelector('.messages-inner, .empty')
+    if (!root || !inner) return
+    const observer = new ResizeObserver(() => pinToBottom())
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [active?.id, activeMessages.length === 0])
+
+  const noteScroll = () => {
+    const el = messagesRef.current
+    if (!el) return
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (scrollingToBottom.current) {
+      if (gap < 8) scrollingToBottom.current = false
+      return
+    }
+    // Layout and new answers also scroll this pane. Only a real gesture should
+    // decide that the reader has moved away from the bottom.
+    if (!userScrolling.current) return
+    const away = gap > 140
+    stickToBottom.current = !away
+    setShowScrollBottom(away && el.scrollHeight > el.clientHeight + 140)
+    if (!away) userScrolling.current = false
+  }
+
+  const markUserScroll = () => {
+    userScrolling.current = true
+    scrollingToBottom.current = false
+  }
+
+  const scrollToBottom = () => {
+    const el = messagesRef.current
+    if (!el) return
+    stickToBottom.current = true
+    setShowScrollBottom(false)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduce) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    scrollingToBottom.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
 
   useEffect(() => {
     const el = textareaRef.current
@@ -260,12 +497,14 @@ function ChatApp({ user, tetherUrl, onLogout }) {
   useEffect(() => {
     onPopRef.current = () => {
       const id = chatIdFromUrl()
+      setArtifactsOpen(false)
+      if (id) { openChat(id); return }
+      setSettings(null)
+      setFilesOpen(false)
       setGuideOpen(false)
       setBoardOpen(false)
       setAdminOpen(false)
-      if (!id) { createChat(); return }
-      if (!conversations.some((c) => c.id === id)) setConversations((prev) => [...prev, chatPlaceholder(id)])
-      setActiveId(id)
+      createChat()
     }
   })
   useEffect(() => {
@@ -274,15 +513,114 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  // Sidebar shows the five most recent chats that have messages (plus the active one if it is older).
-  const RECENT = 5
-  const recentChats = useMemo(() => {
-    const withMessages = conversations.filter((c) => (c.local ? c.messages.length > 0 : (c.messageCount > 0 || (c.messages || []).length > 0)))
-    const list = withMessages.slice(0, RECENT)
-    const act = withMessages.find((c) => c.id === activeId)
-    if (act && !list.includes(act)) list.push(act)
-    return list
-  }, [conversations, activeId])
+  // Sidebar lists the last 15 chats that have messages (plus the open one if it is older), newest first, under
+  // date headings. The search box looks through the titles of all loaded chats, not only those 15.
+  const RECENT = 15
+  const [chatSearch, setChatSearch] = useState('')
+  const [editing, setEditing] = useState(null)
+  const skipRename = useRef(false)
+  const renameTimer = useRef(null)
+  const renameOriginal = useRef('')
+  const renameSeq = useRef(0)
+  const chatGroups = useMemo(() => {
+    const words = chatSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const startOfToday = new Date().setHours(0, 0, 0, 0)
+    const DAY = 86400000
+    const heading = (c) => {
+      const t = c.updatedAt ? new Date(c.updatedAt).getTime() : Date.now() // a chat not yet saved is from now
+      if (!(t < startOfToday)) return 'Today'
+      if (t >= startOfToday - DAY) return 'Yesterday'
+      if (t >= startOfToday - 7 * DAY) return 'Last 7 days'
+      if (t >= startOfToday - 30 * DAY) return 'Last 30 days'
+      return 'Older'
+    }
+    const groups = []
+    let shown = 0
+    for (const c of conversations) {
+      if (!(c.local ? c.messages.length > 0 : (c.messageCount > 0 || (c.messages || []).length > 0))) continue
+      const title = String(c.title || '').toLowerCase()
+      if (!words.every((w) => title.includes(w))) continue
+      if (!words.length && ++shown > RECENT && c.id !== activeId) continue
+      const h = heading(c)
+      const g = groups.find((x) => x.heading === h)
+      if (g) g.chats.push(c); else groups.push({ heading: h, chats: [c] })
+    }
+    const order = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'Older']
+    return groups.sort((a, b) => order.indexOf(a.heading) - order.indexOf(b.heading))
+  }, [conversations, chatSearch, activeId])
+  const chatOpen = !settings && !adminOpen && !guideOpen && !boardOpen && !filesOpen && !artifactsOpen
+  // Opening a chat clears its unread mark once the latest reply is finished. A reply still being written stays unread if you leave.
+  useEffect(() => {
+    if (!chatOpen) return undefined
+    const c = conversations.find((x) => x.id === activeId)
+    if (!c || c.local) return undefined
+    const last = lastTurn(c)
+    if (!last || last.pending || last.role !== 'assistant') return undefined
+    setSeen((prev) => {
+      const base = prev || {}
+      if (base[c.id] === last.id) return prev || base
+      const next = { ...base, [c.id]: last.id }
+      writeSeen(user.id, next)
+      return next
+    })
+    return undefined
+  }, [chatOpen, activeId, conversations, user.id])
+
+  const writeTitle = async (id, title, previous) => {
+    const seq = ++renameSeq.current
+    updateConversation(id, (c) => ({ ...c, title }))
+    if (String(id).startsWith('local-')) return
+    try {
+      const r = await fetch(`/api/modules/chats/${id}/title`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d.error || 'Could not rename this chat')
+    } catch {
+      if (seq === renameSeq.current) updateConversation(id, (c) => ({ ...c, title: previous }))
+    }
+  }
+
+  // A pause while typing stores the name. Leaving the field stores it and closes the box. An empty name is put back.
+  const storeRename = (id, name) => {
+    const title = String(name || '').trim().slice(0, 255)
+    const previous = renameOriginal.current
+    const current = conversations.find((c) => c.id === id)
+    if (!title) return false
+    if (title === (current?.title ?? previous)) return true
+    writeTitle(id, title, previous)
+    return true
+  }
+
+  const saveRename = () => {
+    if (renameTimer.current) { clearTimeout(renameTimer.current); renameTimer.current = null }
+    if (skipRename.current) { skipRename.current = false; return }
+    const pending = editing
+    if (!pending) return
+    setEditing(null)
+    const previous = renameOriginal.current
+    if (!storeRename(pending.id, pending.name)) {
+      const current = conversations.find((c) => c.id === pending.id)
+      if (current && current.title !== previous) writeTitle(pending.id, previous, current.title)
+    }
+  }
+
+  const queueRename = (id, name) => {
+    if (renameTimer.current) clearTimeout(renameTimer.current)
+    renameTimer.current = setTimeout(() => {
+      renameTimer.current = null
+      storeRename(id, name)
+    }, 400)
+  }
+
+  const cancelRename = () => {
+    if (renameTimer.current) { clearTimeout(renameTimer.current); renameTimer.current = null }
+    skipRename.current = true
+    const pending = editing
+    const previous = renameOriginal.current
+    setEditing(null)
+    if (!pending) return
+    const current = conversations.find((c) => c.id === pending.id)
+    if (current && current.title !== previous) writeTitle(pending.id, previous, current.title)
+  }
 
   const deleteChat = (id) => {
     if (!id.startsWith('local-')) fetch(`/api/modules/chats/${id}`, { method: 'DELETE' }).catch(() => {})
@@ -305,6 +643,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     let convId = chat.id
     setInput('')
     setStreaming(true)
+    setRunningId(convId)
     setAsking({ chatId: convId, text, at: Date.now() })
 
     // Auto mode asks the server which database fits the question: always for a new chat, and for a follow-up so the
@@ -333,7 +672,8 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     // First message of a browser-only chat: create it on the server and swap the id.
     if (chat.local) {
       try {
-        const r = await fetch('/api/modules/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database }) })
+        const named = chat.title && chat.title !== 'New chat' ? chat.title : undefined
+        const r = await fetch('/api/modules/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ database, title: named }) })
         const d = await r.json()
         if (!r.ok) throw new Error(d.error || 'Could not start a chat')
         const serverId = d.conversation.id
@@ -341,10 +681,12 @@ function ChatApp({ user, tetherUrl, onLogout }) {
         setConversations((prev) => prev.map((c) => (c.id === localId ? { ...c, id: serverId, local: false, database, messageCount: 0 } : c)))
         setActiveId(serverId)
         window.history.replaceState(null, '', chatUrl(serverId)) // the new chat's address replaces the bare one
+        setRunningId(serverId)
         convId = serverId
         opts.onChatCreated?.(serverId)
       } catch (err) {
         setStreaming(false)
+        setRunningId(null)
         setAsking(null)
         updateConversation(convId, (c) => ({ ...c, messages: [...(c.messages || []), { id: uid(), role: 'assistant', content: '', error: err.message, steps: [] }] }))
         return
@@ -358,7 +700,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
     setAsking(null)
     updateConversation(convId, (c) => ({
       ...c,
-      title: (c.messages || []).length === 0 ? text.slice(0, 80) : c.title,
+      title: (c.messages || []).length === 0 && (!c.title || c.title === 'New chat') ? chatTitle(text) : c.title,
       database,
       messageCount: (c.messageCount || 0) + 2,
       messages: [...history, assistantMsg],
@@ -438,6 +780,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             if (payload.credits) setCredits(payload.credits)
             if (payload.cached) patchAssistant({ cached: payload.cachedAt || true })
             if (payload.model) patchAssistant({ model: payload.model, route: payload.route, meta: { model: payload.model, route: payload.route, effort: payload.effort, costUsd: payload.costUsd, latencyMs: payload.latencyMs, rounds: payload.rounds } })
+            if (payload.numbers?.unmatched?.length) patchAssistant((m) => ({ extras: { ...(m.extras || {}), numbers: payload.numbers } }))
             if (payload.stop_reason === 'max_tokens') patchAssistant({ cutOff: true })
             if (payload.refusal) patchAssistant({ error: `Prism declined this request (${payload.refusal.category || 'policy'}).` })
           }
@@ -449,6 +792,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
       else patchAssistant({ pending: false, error: err.message })
     } finally {
       setStreaming(false)
+      setRunningId(null)
       abortRef.current = null
     }
   }
@@ -490,25 +834,61 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           <div className="brand"><PrismMark size={34} mode={streaming ? 'loop' : 'once'} />Prism</div>
           <button className="icon-btn" onClick={() => setSidebarOpen(false)} title="Hide sidebar">‹</button>
         </div>
-        <button className="new-chat" onClick={() => { setGuideOpen(false); setBoardOpen(false); createChat() }}>＋ New chat</button>
-        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setBoardOpen(false); setGuideOpen(true) }}>What can I ask?</button>
-        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setAdminOpen(false); setGuideOpen(false); setBoardOpen(true) }}>Team board</button>
+        <button className="new-chat" onClick={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); createChat() }}>＋ New chat</button>
+        <button type="button" className={`guide-link ${guideOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setGuideOpen(true) }}>What can I ask?</button>
+        <button type="button" className={`guide-link ${boardOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setFilesOpen(false); setArtifactsOpen(false); setBoardOpen(true) }}>Team board</button>
+        <button type="button" className={`guide-link ${filesOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setArtifactsOpen(false); setFilesOpen(true) }}>My Files</button>
+        <button type="button" className={`guide-link ${artifactsOpen ? 'on' : ''}`} onClick={() => { setSettings(null); setAdminOpen(false); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(true) }}>Artifacts</button>
 
+        <div className="conv-search">
+          <input type="search" placeholder="Search chats" aria-label="Search chats" value={chatSearch} onChange={(e) => setChatSearch(e.target.value)} />
+        </div>
         <div className="conv-list">
-          {recentChats.map((c) => (
-            <button
-              key={c.id}
-              className={`conv-item ${c.id === active.id ? 'active' : ''}`}
-              onClick={() => { setGuideOpen(false); setBoardOpen(false); setActiveId(c.id) }}
-            >
-              <span className="title" title={c.title}>{c.title}</span>
-              <span className="del" title="Delete" onClick={(e) => { e.stopPropagation(); deleteChat(c.id) }}>✕</span>
-            </button>
+          {chatGroups.map((g) => (
+            <div key={g.heading} className="conv-group">
+              <div className="conv-heading">{g.heading}</div>
+              {g.chats.map((c) => {
+                const status = chatStatus(c, { runningId, seen, viewing: chatOpen && c.id === active.id })
+                const openChat = () => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setActiveId(c.id) }
+                return (
+                  <div key={c.id} className={`conv-item ${c.id === active.id ? 'active' : ''}`}>
+                    {editing?.id === c.id ? (
+                      <form className="conv-rename" onSubmit={(e) => { e.preventDefault(); saveRename() }}>
+                        <input
+                          value={editing.name}
+                          aria-label="Chat name"
+                          maxLength={255}
+                          autoFocus
+                          onChange={(e) => { const name = e.target.value; setEditing({ id: c.id, name }); queueRename(c.id, name) }}
+                          onBlur={() => saveRename()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') { e.preventDefault(); saveRename() }
+                            if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
+                          }}
+                        />
+                      </form>
+                    ) : (
+                      <button type="button" className="conv-open" onClick={openChat}>
+                        <span className={`conv-status ${status}`} title={STATUS_TIP[status]} aria-label={STATUS_TIP[status]} />
+                        <span className="title" title={c.title}>{c.title}</span>
+                      </button>
+                    )}
+                    {editing?.id !== c.id && (
+                      <>
+                        <button type="button" className="rename" title="Rename" aria-label={`Rename ${c.title}`} onClick={() => { renameOriginal.current = c.title || ''; setEditing({ id: c.id, name: c.title || '' }) }}>✎</button>
+                        <button type="button" className="del" title="Delete" aria-label={`Delete ${c.title}`} onClick={() => deleteChat(c.id)}>✕</button>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           ))}
+          {chatGroups.length === 0 && chatSearch.trim() && <div className="conv-empty">No chats match “{chatSearch.trim()}”.</div>}
         </div>
 
         <div className="sidebar-user">
-          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setGuideOpen(false); setBoardOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} onPreferences={() => setPrefsOpen(true)} />
+          <UserChip user={user} quota={quota} credits={credits} onLogout={onLogout} adminOpen={adminOpen} onAdmin={() => { setSettings(null); setGuideOpen(false); setBoardOpen(false); setFilesOpen(false); setArtifactsOpen(false); setAdminOpen((o) => !o); loadQuota(); loadCredits() }} settingsOpen={!!settings} onSettings={toggleSettings} />
         </div>
       </aside>
 
@@ -517,7 +897,7 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           {!sidebarOpen && (
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>
           )}
-          <div className="topbar-title">{adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : active.title}</div>
+          <div className="topbar-title">{settings ? 'Settings' : adminOpen ? 'Admin' : guideOpen ? 'Guide' : boardOpen ? 'Team board' : filesOpen ? 'My Files' : artifactsOpen ? 'Artifacts' : active.title}</div>
           {/* Only admins see the database picker; for everyone else the database is always picked automatically (user request, 8 Dec 2026). */}
           {!adminOpen && canPickDb && (
             <span className="db-picker" title="Auto picks the database from your question. Choose one yourself to fix it; changing it starts a new chat.">
@@ -549,6 +929,9 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           {!adminOpen && user.role === 'admin' && (routing
             ? <div className="model-pill" title={`Lookups: ${MODEL_LABELS[routing.lookup] || routing.lookup}\nAggregates: ${MODEL_LABELS[routing.aggregate] || routing.aggregate}\nAnalysis: ${MODEL_LABELS[routing.analysis] || routing.analysis}`}>Auto · {(MODEL_LABELS[routing.lookup] || routing.lookup).replace('Claude ', '')} → {(MODEL_LABELS[routing.analysis] || routing.analysis).replace('Claude ', '')}</div>
             : <div className="model-pill" title={modelId}>{MODEL_LABELS[modelId] || modelId || "Model"}</div>)}
+          {chatOpen && <ShareChatButton conversation={active} />}
+          <ThemeSwitch />
+          <button type="button" className={`icon-btn gear-btn ${settings ? 'on' : ''}`} onClick={toggleSettings} aria-pressed={!!settings} aria-label="Settings" title={settings ? 'Close settings' : 'Settings: your preferences, theme, groups and account'}><Icon name="gear" /></button>
           <OnlinePeople />
           {tetherUrl && <a className="action-btn tether-back" href={tetherUrl} title="Return to the Tether home page">← Back to Tether</a>}
         </header>
@@ -558,10 +941,17 @@ function ChatApp({ user, tetherUrl, onLogout }) {
           const close = () => updateConversation(active.id, (c) => ({ ...c, messages: c.messages.map((x) => (x.id === last.id ? { ...x, clarify: { ...x.clarify, open: false } } : x)) }))
           return <ClarifyDialog questions={last.clarify.questions} onClose={close} onSubmit={(text) => { close(); send(text, { keepDb: true }) }} />
         })()}
-        {prefsOpen && <PreferencesPanel databases={databases} onClose={() => setPrefsOpen(false)} />}
-        {adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : (<>
+        {settings ? <UserSettings user={user} tab={settings} onTab={showSettingsTab} quota={quota} credits={credits} databases={databases} onWatchFilm={onWatchFilm} onLogout={onLogout} /> : adminOpen ? <AdminPage user={user} databases={databases} /> : guideOpen ? <Guide databases={databases} onWatchFilm={onWatchFilm} onClose={() => setGuideOpen(false)} onAsk={(q) => { setGuideOpen(false); send(q) }} /> : boardOpen ? <BoardPage onGroups={() => openSettings('groups')} onClose={() => setBoardOpen(false)} onAsk={(q) => { setBoardOpen(false); send(q) }} /> : filesOpen ? <FilesPage onOpenChat={openChat} /> : artifactsOpen ? <ArtifactsPage onClose={() => setArtifactsOpen(false)} /> : (<>
 
-        <section className="messages">
+        <div className="chat-scroll">
+        <section
+          className="messages"
+          ref={messagesRef}
+          onScroll={noteScroll}
+          onWheel={markUserScroll}
+          onTouchMove={markUserScroll}
+          onPointerDown={markUserScroll}
+        >
           {activeMessages.length === 0 ? (
             <div className="empty">
               <h1>Ask about your data</h1>
@@ -582,23 +972,28 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             </div>
           ) : (
             <div className="messages-inner">
-              {activeMessages.map((m) => (
+              {/* A clarifying turn that was answered in the dialog is not drawn: neither Prism's list of questions nor the
+                  reply made of the person's choices. The answer that follows says what was used. */}
+              {activeMessages.map((m, mi) => isClarifyReply(activeMessages[mi - 1], m) || isClarifyReply(m, activeMessages[mi + 1]) ? null : (
                 <div key={m.id} className={`msg ${m.role}`}>
                   {m.role === 'assistant' && <div className="avatar">AI</div>}
                   <div className="bubble">
                     {m.role === 'assistant' ? (
                       <>
                         <StepsBlock message={m} />
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{m.content}</ReactMarkdown>
                         {m.pending && m.content && <span className="cursor" />}
                         <AnswerMeta message={m} defaultModel={modelId} />
                         {m.cached && <div className="cached-note">Reused your earlier answer to this exact question{typeof m.cached === 'string' ? ` from ${new Date(m.cached).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}. No tokens used.</div>}
                         {MESSAGE_BLOCKS.map((Block, i) => (
                           <Block
                             key={i}
+                            conversation={active}
                             message={m}
                             onNewChat={askInNewChat}
                             busy={streaming}
+                            database={active.database || dbName}
+                            modelLabel={MODEL_LABELS[modelId] || modelId}
                             onStepChange={(stepId, patch) => updateConversation(active.id, (c) => ({ ...c, messages: c.messages.map((x) => (x.id === m.id ? { ...x, steps: (x.steps || []).map((st) => (st.id === stepId ? { ...st, ...patch } : st)) } : x)) }))}
                           />
                         ))}
@@ -648,6 +1043,15 @@ function ChatApp({ user, tetherUrl, onLogout }) {
             </div>
           )}
         </section>
+        {showScrollBottom && (
+          <button type="button" className="scroll-bottom" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Scroll to bottom">
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M9 3.25v8.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              <path d="M4.25 8.75 9 13.75l4.75-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+        </div>
 
         <footer className="composer">
           <div className="composer-inner">

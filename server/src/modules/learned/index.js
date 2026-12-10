@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { appPool, appWrite, getSetting, getNumberSetting } from '../../appDb.js';
 import { requireRole } from '../auth/index.js';
 import { runReadOnlySql } from '../../schema.js';
+import { reportFromFeedback, withdrawFeedbackReport, cleanReason } from '../reports/index.js';
 
 const TABLE_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?/gi;
 const tablesIn = (sql) => [...new Set([...String(sql).matchAll(TABLE_RE)].map((m) => m[1]))];
@@ -39,17 +40,34 @@ export async function findExamples(database, question, limit = 3) {
 const router = Router();
 
 // POST /api/modules/learned/feedback
-// { messageId, conversationId, database, question, rating: 1|-1, comment?, queries: [{sql, rowCount}] }
+// { messageId, conversationId, database, question, rating: 1|-1, reason?, comment?, queries: [{sql, rowCount}] }
+// A thumbs down carries what was wrong (reason, from a fixed list) and the person's own words (comment); it also
+// files a wrong-answer report for super admins to review (reports module, migration 018).
 router.post('/feedback', async (req, res) => {
   const { messageId, conversationId, database, question, rating, comment, queries } = req.body || {};
   if (!messageId || !database || ![1, -1].includes(rating)) return res.status(400).json({ error: 'messageId, database and rating (1 or -1) are required' });
+  const reason = rating === -1 ? cleanReason(req.body?.reason) : null;
+  const words = String(comment || '').trim().slice(0, 2000) || null;
   try {
-    await appPool().query(
-      `INSERT INTO feedback (message_id, conversation_id, database_name, question, user_id, rating, comment)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE rating = VALUES(rating), comment = VALUES(comment), question = VALUES(question)`,
-      [messageId, conversationId || null, database, question || null, req.user?.id ?? null, rating, comment || null],
-    );
+    const args = [messageId, conversationId || null, database, question || null, req.user?.id ?? null, rating, words];
+    try {
+      await appPool().query(
+        `INSERT INTO feedback (message_id, conversation_id, database_name, question, user_id, rating, reason, comment)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE rating = VALUES(rating), reason = VALUES(reason), comment = VALUES(comment), question = VALUES(question)`,
+        [...args.slice(0, 6), reason, words],
+      );
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err; // feedback.reason arrives with migration 018
+      await appPool().query(
+        `INSERT INTO feedback (message_id, conversation_id, database_name, question, user_id, rating, comment)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE rating = VALUES(rating), comment = VALUES(comment), question = VALUES(question)`,
+        args,
+      );
+    }
+    if (rating === -1) await reportFromFeedback({ messageId, userId: req.user?.id ?? null, reason, comment: words });
+    else await withdrawFeedbackReport(messageId);
     let learned = null;
     const good = (Array.isArray(queries) ? queries : []).filter((x) => typeof x?.sql === 'string' && x.sql.trim() && !x.error);
     if (rating === 1 && question && good.length) {
@@ -153,7 +171,7 @@ export default {
     const limit = await getNumberSetting('learned.max_examples', 3);
     const examples = await findExamples(ctx.database, ctx.question, limit);
     if (!examples.length) return [];
-    appWrite(`UPDATE learned_queries SET use_count = use_count + 1, last_used_at = NOW() WHERE id IN (${examples.map(() => '?').join(',')})`, examples.map((e) => e.id));
+    if (!ctx.eval) appWrite(`UPDATE learned_queries SET use_count = use_count + 1, last_used_at = NOW() WHERE id IN (${examples.map(() => '?').join(',')})`, examples.map((e) => e.id));
     const text = examples.map((e, i) => `Example ${i + 1}\nQuestion: ${e.question}\nSQL that answered it correctly:\n${e.sql_text}`).join('\n\n');
     return [{
       text: 'Past questions on this database that users confirmed were answered correctly, with the SQL used. Reuse their approach, adapting filters and columns to the new question:\n\n' + text,

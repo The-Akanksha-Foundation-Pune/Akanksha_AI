@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Avatar } from './auth.jsx'
 
 // Who is online, and chat between colleagues (user request, 24 Nov 2026; modelled on Alumni Connect).
 // The header shows the people who have Prism open right now: up to MAX_FACES faces, then a "+N" button that
 // opens the full list. Clicking a face opens a conversation with that person. There is no socket: the app
 // reports in every BEAT_MS and an open conversation checks for new messages every CHAT_MS.
+//
+// Groups (user request, 9 Dec 2026): the groups a person made or was added to in Settings > Groups are listed
+// at the top of the chat list, and a group's conversation is the same panel with the sender's name on each
+// message. A conversation is named by { id, group }: a person's id and a group's id can be the same number.
 const MAX_FACES = 5
 const BEAT_MS = 20_000
 const LIST_MS = 8_000
@@ -41,6 +45,7 @@ const whenOf = (iso) => (dayOf(iso) === 'Today' ? timeOf(iso) : dayOf(iso))
 function usePresence() {
   const [online, setOnline] = useState([])
   const [unread, setUnread] = useState([])
+  const [groupUnread, setGroupUnread] = useState([])
   const [available, setAvailable] = useState(true)
   const stopped = useRef(false)
 
@@ -48,7 +53,7 @@ function usePresence() {
     if (stopped.current) return
     try {
       const d = await call('/presence', { method: 'POST' })
-      setOnline(d.online || []); setUnread(d.unread || [])
+      setOnline(d.online || []); setUnread(d.unread || []); setGroupUnread(d.groups || [])
     } catch (err) {
       // Not set up, signed out, or access removed: stop asking. Anything else is retried on the next beat.
       if (err.unavailable || err.status === 401 || err.status === 403) { stopped.current = true; if (err.unavailable) setAvailable(false); setOnline([]) }
@@ -70,33 +75,46 @@ function usePresence() {
     }
   }, [beat])
 
-  const markRead = useCallback((id) => setUnread((list) => (list.some((u) => u.id === id) ? list.filter((u) => u.id !== id) : list)), [])
-  return { online, unread, available, markRead }
+  const markRead = useCallback((id, group) => (group ? setGroupUnread : setUnread)((list) => (list.some((u) => u.id === id) ? list.filter((u) => u.id !== id) : list)), [])
+  return { online, unread, groupUnread, available, markRead }
 }
 
 function Face({ person, size }) {
   return <span className="face" style={size ? { '--face': `${size}px` } : undefined}><Avatar user={person} />{person.online && <i className="face-dot" aria-hidden="true" />}</span>
 }
 
+// A group has no picture: its initials in a rounded square, so it does not read as a person.
+function GroupFace({ name, size }) {
+  const initials = String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('')
+  return <span className="face group-face" style={size ? { '--face': `${size}px` } : undefined}><span className="avatar initials" aria-hidden="true">{initials}</span></span>
+}
+
 // Faces of the people online in the header ("+N" for the rest), and the chat bubble that floats at the bottom
 // right with the unread count. The panel and the new-message notice open above the bubble.
 export default function OnlinePeople() {
-  const { online, unread, available, markRead } = usePresence()
-  const [panel, setPanel] = useState(null) // null: closed. { id: null }: the list. { id }: one conversation.
+  const { online, unread, groupUnread, available, markRead } = usePresence()
+  const [panel, setPanel] = useState(null) // null: closed. { id: null }: the list. { id, group }: one conversation.
   const [toast, setToast] = useState(null)
-  const known = useRef(new Map()) // sender -> newest unread message already announced
+  const known = useRef(new Map()) // conversation -> newest unread message already announced
   const openId = panel?.id ?? null
+  const openKey = openId ? `${panel.group ? 'g' : 'p'}${openId}` : null
+  // People and groups in one list, each with a key that tells them apart.
+  const waiting = useMemo(() => [
+    ...unread.map((u) => ({ ...u, key: `p${u.id}` })),
+    ...groupUnread.map((g) => ({ ...g, key: `g${g.id}`, group: true })),
+  ], [unread, groupUnread])
 
   // A message arrived while its conversation is not on screen: say so once.
   useEffect(() => {
-    const fresh = unread.filter((u) => u.lastId > (known.current.get(u.id) || 0) && u.id !== openId)
-    known.current = new Map(unread.map((u) => [u.id, u.lastId]))
+    const fresh = waiting.filter((u) => u.lastId > (known.current.get(u.key) || 0) && u.key !== openKey)
+    known.current = new Map(waiting.map((u) => [u.key, u.lastId]))
     if (!fresh.length) return undefined
-    const newest = fresh.reduce((a, b) => (b.lastId > a.lastId ? b : a))
-    setToast({ ...newest, text: newest.count > 1 ? `${newest.count} new messages` : 'sent you a message' })
+    const newest = fresh[fresh.length - 1]
+    const text = newest.count > 1 ? `${newest.count} new messages` : newest.group ? `${newest.from ? `${newest.from.split(' ')[0]} wrote` : 'New message'} in the group` : 'sent you a message'
+    setToast({ ...newest, text })
     const timer = setTimeout(() => setToast(null), TOAST_MS)
     return () => clearTimeout(timer)
-  }, [unread, openId])
+  }, [waiting, openKey])
 
   useEffect(() => {
     if (!panel) return undefined
@@ -107,9 +125,9 @@ export default function OnlinePeople() {
 
   if (!available) return null
 
-  const open = (id) => { setPanel({ id }); setToast(null) }
+  const open = (id, group = false) => { setPanel({ id, group: !!group }); setToast(null) }
   const countFor = (id) => unread.find((u) => u.id === id)?.count || 0
-  const total = unread.reduce((n, u) => n + u.count, 0)
+  const total = waiting.reduce((n, u) => n + u.count, 0)
   const faces = online.slice(0, MAX_FACES)
   const extra = online.length - faces.length
 
@@ -137,13 +155,13 @@ export default function OnlinePeople() {
       {panel && (
         <section className="people-panel" role="dialog" aria-label="Chat">
           {openId
-            ? <Conversation key={openId} id={openId} online={online} onBack={() => open(null)} onClose={() => setPanel(null)} onRead={markRead} />
-            : <PeopleList online={online} unread={unread} onOpen={open} onClose={() => setPanel(null)} />}
+            ? <Conversation key={openKey} id={openId} group={!!panel.group} online={online} onBack={() => open(null)} onClose={() => setPanel(null)} onRead={markRead} />
+            : <PeopleList online={online} unread={unread} groupUnread={groupUnread} onOpen={open} onClose={() => setPanel(null)} />}
         </section>
       )}
       {toast && !panel && (
-        <button type="button" className="people-toast" onClick={() => open(toast.id)}>
-          <Face person={toast} />
+        <button type="button" className="people-toast" onClick={() => open(toast.id, toast.group)}>
+          {toast.group ? <GroupFace name={toast.name} /> : <Face person={toast} />}
           <span><strong>{toast.name}</strong><span>{toast.text}</span></span>
         </button>
       )}
@@ -151,14 +169,15 @@ export default function OnlinePeople() {
   )
 }
 
-function PeopleList({ online, unread, onOpen, onClose }) {
+function PeopleList({ online, unread, groupUnread, onOpen, onClose }) {
   const [people, setPeople] = useState(null)
+  const [groups, setGroups] = useState([])
   const [error, setError] = useState('')
   const [find, setFind] = useState('')
 
   useEffect(() => {
     let alive = true
-    const load = () => call('/list').then((d) => { if (alive) { setPeople(d.people || []); setError('') } }).catch((err) => alive && setError(err.message))
+    const load = () => call('/list').then((d) => { if (alive) { setPeople(d.people || []); setGroups(d.groups || []); setError('') } }).catch((err) => alive && setError(err.message))
     load()
     const timer = setInterval(load, LIST_MS)
     return () => { alive = false; clearInterval(timer) }
@@ -170,6 +189,22 @@ function PeopleList({ online, unread, onOpen, onClose }) {
   const q = find.trim().toLowerCase()
   const shown = (people || []).filter((p) => !q || p.name.toLowerCase().includes(q) || (p.team || '').toLowerCase().includes(q))
   const here = shown.filter(isOnline), away = shown.filter((p) => !isOnline(p))
+  const shownGroups = groups.filter((g) => !q || g.name.toLowerCase().includes(q))
+  const groupRow = (g) => {
+    const count = groupUnread.find((u) => u.id === g.id)?.count ?? g.unread ?? 0
+    return (
+      <button key={`g${g.id}`} type="button" className="people-row" onClick={() => onOpen(g.id, true)}>
+        <GroupFace name={g.name} size={34} />
+        <span className="people-row-text">
+          <span className="people-row-name">{g.name}</span>
+          <span className="people-row-sub">{g.last ? `${g.last.mine ? 'You' : g.last.by}: ${g.last.body}` : `${g.members} ${g.members === 1 ? 'person' : 'people'} · no messages yet`}</span>
+        </span>
+        {g.last && <span className="people-row-when">{whenOf(g.last.at)}</span>}
+        {count > 0 && <span className="people-count inline">{count}</span>}
+      </button>
+    )
+  }
+  const findLabel = groups.length ? 'Find a person, team or group' : 'Find a person or team'
   const row = (p) => (
     <button key={p.id} type="button" className="people-row" onClick={() => onOpen(p.id)}>
       <Face person={{ ...p, online: isOnline(p) }} size={34} />
@@ -188,22 +223,25 @@ function PeopleList({ online, unread, onOpen, onClose }) {
         <strong>Chat</strong>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close chat">✕</button>
       </header>
-      {people && people.length > 6 && <input className="people-find" type="search" placeholder="Find a person or team" aria-label="Find a person or team" value={find} onChange={(e) => setFind(e.target.value)} />}
+      {people && people.length + groups.length > 6 && <input className="people-find" type="search" placeholder={findLabel} aria-label={findLabel} value={find} onChange={(e) => setFind(e.target.value)} />}
       <div className="people-list">
         {error && <div className="error-text small">{error}</div>}
         {!people && !error && <div className="muted small">Loading…</div>}
         {people && people.length === 0 && <div className="muted small">Nobody else has access to Prism yet.</div>}
+        {shownGroups.length > 0 && <div className="people-group">Groups · {shownGroups.length}</div>}
+        {shownGroups.map(groupRow)}
         {here.length > 0 && <div className="people-group">Online now · {here.length}</div>}
         {here.map(row)}
         {away.length > 0 && <div className="people-group">{here.length ? 'Not online' : 'Nobody else is online'}</div>}
         {away.map(row)}
-        {people && people.length > 0 && shown.length === 0 && <div className="muted small">Nobody matches "{find}".</div>}
+        {people && people.length > 0 && shown.length === 0 && shownGroups.length === 0 && <div className="muted small">Nobody matches "{find}".</div>}
       </div>
     </>
   )
 }
 
-function Conversation({ id, online, onBack, onClose, onRead }) {
+function Conversation({ id, group, online, onBack, onClose, onRead }) {
+  const base = group ? `/group/${id}` : `/chat/${id}`
   const [them, setThem] = useState(null)
   const [messages, setMessages] = useState(null)
   const [seen, setSeen] = useState(0)
@@ -211,6 +249,7 @@ function Conversation({ id, online, onBack, onClose, onRead }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [gone, setGone] = useState(false) // the group was removed, or this person was taken out of it, while its chat was open
   const lastId = useRef(0)
   const scroller = useRef(null)
   const stick = useRef(true) // stay at the bottom unless the person has scrolled up to read
@@ -227,19 +266,19 @@ function Conversation({ id, online, onBack, onClose, onRead }) {
 
   useEffect(() => {
     let alive = true
-    const load = (first) => call(`/chat/${id}${first || !lastId.current ? '' : `?after=${lastId.current}`}`)
+    const load = (first) => call(`${base}${first || !lastId.current ? '' : `?after=${lastId.current}`}`)
       .then((d) => {
         if (!alive) return
         setThem(d.them); setSeen(d.seen || 0); setError('')
         if (first) { setMessages(d.messages || []); lastId.current = d.messages?.length ? d.messages[d.messages.length - 1].id : 0; setMore(!!d.more) }
         else add(d.messages || [])
-        onRead(id)
+        onRead(id, group)
       })
-      .catch((err) => alive && setError(err.message))
+      .catch((err) => { if (!alive) return; if (group && err.status === 404) setGone(true); else setError(err.message) })
     load(true)
     const timer = setInterval(() => load(false), CHAT_MS)
     return () => { alive = false; clearInterval(timer) }
-  }, [id, add, onRead])
+  }, [id, group, base, add, onRead])
 
   useLayoutEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [messages])
 
@@ -247,7 +286,7 @@ function Conversation({ id, online, onBack, onClose, onRead }) {
     if (!messages?.length) return
     const el = scroller.current, before = el.scrollHeight
     try {
-      const d = await call(`/chat/${id}?before=${messages[0].id}`)
+      const d = await call(`${base}?before=${messages[0].id}`)
       stick.current = false
       setMessages((cur) => [...(d.messages || []), ...(cur || [])]); setMore(!!d.more)
       requestAnimationFrame(() => { el.scrollTop = el.scrollHeight - before })
@@ -260,45 +299,59 @@ function Conversation({ id, online, onBack, onClose, onRead }) {
     if (!body || busy) return
     setBusy(true); setError('')
     try {
-      const d = await call(`/chat/${id}`, { method: 'POST', body: { body } })
+      const d = await call(base, { method: 'POST', body: { body } })
       stick.current = true
       add([d.message]); setText('')
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
-  const isOnline = online.some((o) => o.id === id) || them?.online
+  const isOnline = !group && (online.some((o) => o.id === id) || them?.online)
   const list = messages || []
+  // A group's second line: who is in it, the people online first.
+  const members = group ? (them?.members || []).map((m) => ({ ...m, online: !m.me && (online.some((o) => o.id === m.id) || m.online) })) : []
+  const others = members.filter((m) => !m.me).sort((a, b) => Number(b.online) - Number(a.online))
+  const hereNow = others.filter((m) => m.online).length
+  const memberLine = `${members.length} ${members.length === 1 ? 'person' : 'people'}${hereNow ? ` · ${hereNow} online` : ''}${others.length ? ` · ${others.map((m) => m.name.split(' ')[0]).join(', ')}` : ''}`
+  const firstName = group ? them?.name : them?.name?.split(' ')[0]
   return (
     <>
       <header className="people-head">
         <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to the list">‹</button>
-        {them && <Face person={{ ...them, online: isOnline }} size={30} />}
-        <span className="people-head-text"><strong>{them?.name || '…'}</strong><span>{isOnline ? 'Online' : 'Not online'}{them?.team ? ` · ${them.team}` : ''}</span></span>
+        {them && (group ? <GroupFace name={them.name} size={30} /> : <Face person={{ ...them, online: isOnline }} size={30} />)}
+        <span className="people-head-text" title={group ? others.map((m) => m.name).join(', ') : undefined}>
+          <strong>{them?.name || '…'}</strong>
+          {group ? <span>{them ? memberLine : ''}</span> : <span>{isOnline ? 'Online' : 'Not online'}{them?.team ? ` · ${them.team}` : ''}</span>}
+        </span>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close chat">✕</button>
       </header>
       <div className="people-messages" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
         {more && <button type="button" className="link-btn people-older" onClick={older}>Show earlier messages</button>}
-        {messages && messages.length === 0 && <div className="muted small people-empty">No messages yet. Say hello to {them?.name?.split(' ')[0] || 'them'}.</div>}
+        {messages && messages.length === 0 && <div className="muted small people-empty">{group ? (others.length ? 'No messages yet. Say hello to the group.' : 'No messages yet. You are the only person in this group; add colleagues in Settings (the gear), under Groups.') : `No messages yet. Say hello to ${firstName || 'them'}.`}</div>}
         {list.map((m, i) => {
           const d = dayOf(m.at), showDay = i === 0 || dayOf(list[i - 1].at) !== d
+          // In a group, say who wrote: once at the start of each run of that person's messages.
+          const showBy = group && !m.mine && (showDay || list[i - 1].mine || list[i - 1].by?.id !== m.by?.id)
           return (
             <div key={m.id} className="people-msg-wrap">
               {showDay && <div className="people-day">{d}</div>}
               <div className={`people-msg ${m.mine ? 'mine' : ''}`}>
+                {showBy && <span className="people-msg-by">{m.by?.name}</span>}
                 <span className="people-msg-body">{m.body}</span>
-                <span className="people-msg-meta">{timeOf(m.at)}{m.mine && m.id <= seen ? ' · Seen' : ''}</span>
+                <span className="people-msg-meta">{timeOf(m.at)}{!group && m.mine && m.id <= seen ? ' · Seen' : ''}</span>
               </div>
             </div>
           )
         })}
       </div>
-      {error && <div className="error-text small people-error">{error}</div>}
-      {them && !them.canMessage
+      {error && !gone && <div className="error-text small people-error">{error}</div>}
+      {gone
+        ? <div className="muted small people-error">This group has been removed, or you are no longer in it.</div>
+        : them && !them.canMessage
         ? <div className="muted small people-error">{them.name} no longer has access to Prism, so you cannot send a message.</div>
         : (
           <form className="people-send" onSubmit={send}>
             <textarea
-              rows={1} maxLength={MAX_MESSAGE} value={text} placeholder={`Message ${them?.name?.split(' ')[0] || ''}`.trim()} aria-label="Message"
+              rows={1} maxLength={MAX_MESSAGE} value={text} placeholder={`Message ${firstName || ''}`.trim()} aria-label="Message"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />

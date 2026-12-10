@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { keepDownload } from '../files/store.js';
 import { marked } from 'marked';
 import { dbLabel } from '../../dbLabels.js';
 import {
@@ -172,6 +173,7 @@ router.post('/docx', async (req, res) => {
     });
 
     const buffer = await Packer.toBuffer(doc);
+    await keepDownload(req, res, { format: 'docx', title: safeName(title), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title)}.docx"`);
     res.send(buffer);

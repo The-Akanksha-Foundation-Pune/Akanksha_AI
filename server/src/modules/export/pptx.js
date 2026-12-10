@@ -1,14 +1,16 @@
-// Answer to slides (user request, 30 Nov 2026): turns an answer into a short PowerPoint deck.
+// Answer to slides (user request, 30 Nov 2026; Claude-style briefing layouts, Dec 2026): turns Markdown
+// into a short PowerPoint deck. create_slides asks the model to write briefing-shaped Markdown; this
+// route lays it out (no second model call).
 //
 // POST /api/modules/export/pptx { title, question, markdown, coverage?, theme? } -> .pptx
 //
-// No model is involved: the answer's Markdown is cut into slides by its own structure.
-//   opening      dark slide with the Prism mark, the question, and the answer's key sentence
-//   then         one slide per section of the answer (a heading, or a line that is only bold text, starts a
-//                section). Each point sits in its own card; a long section runs on to "(continued)" slides
-//   tables       each table gets its own slide(s), up to 14 rows with the header repeated, and above it the
-//                sentence that introduces it, or the answer's key sentence when there is none
-//   closing      dark slide: where the figures came from, the date, and the reminder to cross-check
+//   opening      dark slide with the Prism mark, the question, and the takeaway
+//   agenda       "On this deck" when there are 3+ titled sections
+//   key figures  big-number cards when clear stats are in the text
+//   then         one slide per section — short bullets as a 2×2/3-col grid (Claude briefing style);
+//                longer points stacked as cards; "(continued)" when needed
+//   tables       each table on its own slide(s), up to 14 rows, header repeated
+//   closing      dark slide: source, date, cross-check reminder
 // The coverage strip, when the answer has one, is written under the key sentence and under every table,
 // so a slide lifted out of the deck still says what its figures cover.
 //
@@ -21,6 +23,10 @@ import { Router } from 'express';
 import { marked } from 'marked';
 import JSZip from 'jszip';
 import pptxgenModule from 'pptxgenjs';
+import { planDeck, validatePlan, THEME_IDS } from './plan.js';
+import { deckColors } from './colors.js';
+import { cleanPictures } from './pictures.js';
+import { keepDownload } from '../files/store.js';
 
 const PptxGenJS = pptxgenModule.default || pptxgenModule; // the package is CommonJS underneath
 
@@ -124,6 +130,59 @@ function coverageLine(c) {
   return squeeze(`Covers ${c.covered} of ${c.total} ${c.unit || 'schools'}${c.years ? ` · ${c.years}` : ''}${c.note ? `. ${c.note}` : ''}`).slice(0, 260);
 }
 
+// Big figures for a Claude-style "Key figures" slide (value + short label).
+function extractKpis(secs, limit = 4) {
+  const lines = secs.flatMap((s) => s.items).filter((i) => i.kind !== 'table').map((i) => i.text);
+  const found = [];
+  const seen = new Set();
+  for (const line of lines) {
+    // "**8,309** children" or "8,309 children matched" or "correlation of 0.17"
+    const patterns = [
+      /\*\*\s*(\d[\d,]*(?:\.\d+)?%?)\s*\*\*\s+([A-Za-z][A-Za-z0-9\s\-'%]{1,36})/,
+      /\b(\d[\d,]*(?:\.\d+)?%)\s+([A-Za-z][A-Za-z0-9\s\-'%]{1,36})/,
+      /\b(\d{1,3}(?:,\d{3})+|\d+\.\d+)\s+([A-Za-z][A-Za-z0-9\s\-'%]{1,36})/,
+    ];
+    for (const re of patterns) {
+      const m = line.match(re);
+      if (!m) continue;
+      const value = m[1];
+      const label = squeeze(m[2]).replace(/\s+(and|with|from|for|in|across|the|a|an)\s*$/i, '').slice(0, 36);
+      const key = `${value}|${label.toLowerCase()}`;
+      if (!label || seen.has(key)) continue;
+      seen.add(key);
+      found.push({ value, label });
+      break;
+    }
+    if (found.length >= limit) break;
+  }
+  return found;
+}
+
+const PURPOSE_LABEL = { briefing: 'BRIEFING', comparison: 'COMPARISON', trend: 'TREND', status: 'STATUS', list: 'LIST' };
+
+// A validated plan (plan.js) as the sections the layouts below already draw. Tables are the answer's own, by number;
+// the first "figures" slide becomes the Key figures slide, any further one becomes bullets.
+function planSections(plan, tables) {
+  const asBullet = (text) => ({ kind: 'bullet', runs: [{ text, options: {} }], text, number: 0 });
+  const out = [];
+  let figures = null;
+  for (const sl of plan.slides) {
+    if (sl.layout === 'figures') {
+      if (!figures) { figures = sl.figures; continue; }
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items: sl.figures.map((f) => asBullet(`${f.value} ${f.label}`)) });
+    } else if (sl.layout === 'picture') {
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, picture: sl.image, caption: sl.caption, items: [] });
+    } else if (sl.layout === 'table') {
+      const items = [];
+      if (sl.says) items.push({ kind: 'text', runs: [{ text: sl.says, options: {} }], text: sl.says });
+      items.push(tables[sl.table]);
+      out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items });
+    } else out.push({ title: sl.title, notes: sl.notes, icon: sl.icon, items: sl.bullets.map(asBullet) });
+  }
+  plan.figures = figures;
+  return out;
+}
+
 // ---- Motion: written into the finished file ------------------------------------------------------------
 // plan[i] is slide i+1's list of steps; a step is the shapes that enter together: { name, fx: 'fade'|'wipe', text?, bg? }.
 const FX = {
@@ -184,19 +243,45 @@ async function animate(buffer, plan) {
 }
 
 router.post('/pptx', async (req, res) => {
-  const { title, question, markdown, coverage, theme } = req.body || {};
+  const { title, question, markdown, coverage, theme, database, context, plan: givenPlan, preview, pictures: rawPictures } = req.body || {};
+  const pictures = cleanPictures(rawPictures);
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
-  // an unknown or missing theme name gets the default look
-  const T = Object.hasOwn(THEMES, String(theme)) ? THEMES[theme] : THEMES.prism;
-  const { INK, MUTED, ACCENT, SOFT, PALE, LINE, MINT, DIM, FAINT, BEAM } = T;
-  const BARS = T.BARS.map((color, i) => [color, BAR_HEIGHTS[i]]); // colour, height
 
   try {
-    const secs = sections(markdown);
-    const key = keySentence(secs);
+    // Click -> read the answer in its context first (plan.js). No plan (switched off, failed, not trusted) = the
+    // deck is cut from the answer's own headings, as before.
+    const original = sections(markdown);
+    const tables = original.flatMap((s) => s.items.filter((i) => i.kind === 'table'));
+    // a plan changed in the Redesign chat comes back from the panel; it is checked against the answer again
+    const plan = (givenPlan && validatePlan(givenPlan, { markdown, question, tables, pictures }))
+      || await planDeck({ user: req.user, title, question, markdown, tables, coverage, database, context }).catch((err) => { console.warn('pptx plan:', err.message); return null; });
+    const secs = plan ? planSections(plan, tables) : original;
+    // an unknown or missing theme name gets the default look; the plan's pick beats the client's keyword guess
+    const themeName = plan?.theme && THEME_IDS.includes(plan.theme) ? plan.theme : theme;
+    const T = plan?.colors ? deckColors(plan.colors) : Object.hasOwn(THEMES, String(themeName)) ? THEMES[themeName] : THEMES.prism;
+    const { INK, MUTED, ACCENT, SOFT, PALE, LINE, MINT, DIM, FAINT, BEAM } = T;
+    const BARS = T.BARS.map((color, i) => [color, BAR_HEIGHTS[i]]); // colour, height
+    const key = plan?.takeaway || keySentence(secs);
     const covers = coverageLine(coverage);
     const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
     const footer = `Prism · Akanksha Foundation · ${today}`;
+    if (preview) {
+      // what the panel draws: the same slides, as data (no file)
+      const kpis = plan?.figures?.length ? plan.figures : extractKpis(secs, 4);
+      const slides = [{ type: 'cover', label: plan ? (PURPOSE_LABEL[plan.purpose] || 'BRIEFING') : 'QUESTION', title: plan?.headline || squeeze(title || question || 'Prism answer').slice(0, 120), text: key, question: squeeze(question).slice(0, 300) }];
+      if (kpis.length >= 2) slides.push({ type: 'figures', title: 'Key figures', figures: kpis.map((k) => ({ value: k.value, label: k.label, icon: k.icon || '' })) });
+      for (const sec of secs) {
+        if (sec.picture) { if (pictures.has(sec.picture)) slides.push({ type: 'picture', title: sec.title, image: sec.picture, caption: sec.caption || '', icon: sec.icon || '', notes: sec.notes || '' }); continue; }
+        const table = sec.items.find((i) => i.kind === 'table');
+        slides.push({
+          type: 'section', title: sec.title || 'The figures', notes: sec.notes || '', icon: sec.icon || '',
+          points: sec.items.filter((i) => i.kind !== 'table').map((i) => i.text).filter(Boolean).slice(0, 8),
+          table: table ? { header: table.header, rows: table.rows.slice(0, ROWS_PER_SLIDE), total: table.rows.length } : null,
+        });
+      }
+      slides.push({ type: 'end', title: 'Where these figures come from', text: `From the Akanksha Foundation's records as they stood on ${today}.${covers ? ` ${covers}.` : ''} Prism is AI-powered and can make mistakes: cross-check before you rely on them.` });
+      return res.json({ plan, planned: !!plan, colors: { ink: INK, muted: MUTED, accent: ACCENT, soft: SOFT, mint: MINT, faint: FAINT, bars: T.BARS }, slides });
+    }
 
     const pptx = new PptxGenJS();
     pptx.layout = 'LAYOUT_WIDE';
@@ -212,12 +297,13 @@ router.post('/pptx', async (req, res) => {
       slideNumber: { x: W - MX - 0.6, y: H - 0.5, w: 0.6, h: 0.3, fontFace: FONT, fontSize: 10, color: MUTED, align: 'right' },
     });
 
-    const plan = []; // per slide: the steps of its entrance
+    const motion = []; // per slide: the steps of its entrance
     let names = 0;
     const named = (step, fx, more = {}) => { const name = `pz${++names}`; step.push({ name, fx, ...more }); return name; };
-    const add = (opts) => { plan.push([]); return pptx.addSlide(opts); };
-    const steps = () => plan[plan.length - 1];
-    const count = () => plan.length;
+    let curNotes = ''; // speaker notes of the section being drawn (from the plan)
+    const add = (opts) => { motion.push([]); const slide = pptx.addSlide(opts); if (curNotes) slide.addNotes(curNotes); return slide; };
+    const steps = () => motion[motion.length - 1];
+    const count = () => motion.length;
 
     // The Prism mark from shapes: a beam enters a glass prism and comes out as four bars. `s` is its height in inches.
     const mark = (slide, x, y, s) => {
@@ -232,11 +318,13 @@ router.post('/pptx', async (req, res) => {
     };
 
     // 1. Opening: the question and the takeaway, on Prism's dark plum.
+    curNotes = plan && question ? `Question asked on Prism: ${squeeze(question).slice(0, 400)}` : '';
     const first = add();
+    curNotes = '';
     first.background = { color: INK };
     mark(first, MX, 0.65, 1.25);
-    first.addText('QUESTION', { x: MX, y: 2.35, w: 4, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 13, bold: true, color: MINT, charSpacing: 3 });
-    { const step = []; first.addText(squeeze(question || title || 'Prism answer').slice(0, 400), { x: MX, y: 2.75, w: W - 2 * MX, h: 1.95, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
+    first.addText(plan ? (PURPOSE_LABEL[plan.purpose] || 'BRIEFING') : 'QUESTION', { x: MX, y: 2.35, w: 4, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 13, bold: true, color: MINT, charSpacing: 3 });
+    { const step = []; first.addText(squeeze((plan && plan.headline) || question || title || 'Prism answer').slice(0, 400), { x: MX, y: 2.75, w: W - 2 * MX, h: 1.95, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
     if (key) {
       const step = [];
       const body = [{ text: key, options: { fontSize: 20, color: INK, breakLine: !!covers } }];
@@ -248,13 +336,76 @@ router.post('/pptx', async (req, res) => {
 
     // A content slide's title, with the section's number in an amber disc.
     let sectionNo = 0;
-    const heading = (slide, text, number) => {
-      slide.addText(String(number), { shape: pptx.ShapeType.ellipse, x: MX, y: 0.55, w: 0.72, h: 0.72, margin: 0, fill: { color: ACCENT }, line: { color: ACCENT, width: 0 }, fontFace: FONT, fontSize: 20, bold: true, color: INK, align: 'center', valign: 'middle' });
+    // the round badge holds the slide's icon when the plan gave one, else its number
+    const heading = (slide, text, number, icon = '') => {
+      slide.addText(icon || String(number), { shape: pptx.ShapeType.ellipse, x: MX, y: 0.55, w: 0.72, h: 0.72, margin: 0, fill: { color: ACCENT }, line: { color: ACCENT, width: 0 }, fontFace: FONT, fontSize: icon ? 24 : 20, bold: true, color: INK, align: 'center', valign: 'middle' });
       slide.addText(squeeze(text) || 'Answer', { x: MX + 0.95, y: 0.45, w: W - 2 * MX - 2.0, h: 0.92, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 34, bold: true, color: INK, valign: 'middle', fit: 'shrink' });
     };
 
-    // 2. One slide per section: each point in its own card; tables on slides of their own.
+    const titledSecs = secs.filter((s) => s.title);
+    // 1b. Agenda — Claude-style overview when there are several titled sections
+    if (titledSecs.length >= 3 && count() < MAX_SLIDES) {
+      const slide = add({ masterName: 'PRISM' });
+      heading(slide, 'On this deck', ++sectionNo);
+      const cols = titledSecs.length > 6 ? 2 : 1;
+      const cardW = cols === 1 ? W - 2 * MX : (W - 2 * MX - GAP) / 2;
+      titledSecs.slice(0, 10).forEach((s, i) => {
+        const col = cols === 1 ? 0 : i % 2;
+        const row = cols === 1 ? i : Math.floor(i / 2);
+        const x = MX + col * (cardW + GAP);
+        const y = BODY_TOP + row * 0.72;
+        if (y + 0.6 > BODY_BOTTOM) return;
+        const step = [];
+        slide.addText(String(i + 1), { shape: pptx.ShapeType.ellipse, x, y: y + 0.05, w: 0.42, h: 0.42, margin: 0, fill: { color: BARS[i % 4][0] }, line: { color: BARS[i % 4][0], width: 0 }, fontFace: FONT, fontSize: 12, bold: true, color: WHITE, align: 'center', valign: 'middle', objectName: named(step, 'fade', { text: true, bg: true }) });
+        slide.addText(s.title.slice(0, 60), { x: x + 0.55, y, w: cardW - 0.55, h: 0.55, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 18, bold: true, color: INK, valign: 'middle', fit: 'shrink', objectName: named(step, 'fade', { text: true }) });
+        steps().push(step);
+      });
+    }
+
+    // 1c. Key figures — big number cards when the answer has clear stats
+    const kpis = plan?.figures?.length ? plan.figures : extractKpis(secs, 4);
+    if (kpis.length >= 2 && count() < MAX_SLIDES) {
+      const slide = add({ masterName: 'PRISM' });
+      heading(slide, 'Key figures', ++sectionNo);
+      const n = kpis.length;
+      const cols = n === 3 ? 3 : 2;
+      const rows = Math.ceil(n / cols);
+      const cardW = (W - 2 * MX - GAP * (cols - 1)) / cols;
+      const cardH = Math.min(2.4, (BODY_BOTTOM - BODY_TOP - GAP * (rows - 1)) / rows);
+      kpis.forEach((k, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = MX + col * (cardW + GAP);
+        const y = BODY_TOP + row * (cardH + GAP);
+        const step = [];
+        slide.addShape(pptx.ShapeType.roundRect, { x, y, w: cardW, h: cardH, rectRadius: 0.12, fill: { color: PALE }, line: { color: LINE, width: 0.75 }, objectName: named(step, 'fade', { bg: true }) });
+        slide.addShape(pptx.ShapeType.rect, { x, y, w: 0.12, h: cardH, fill: { color: BARS[i % 4][0] }, line: { color: BARS[i % 4][0], width: 0 } });
+        slide.addText(k.value, { x: x + 0.28, y: y + cardH * 0.18, w: cardW - 0.45, h: cardH * 0.42, margin: 0, isTextBox: true, fontFace: FONT, fontSize: n > 3 ? 32 : 40, bold: true, color: INK, valign: 'middle', fit: 'shrink', objectName: named(step, 'fade', { text: true }) });
+        if (k.icon) slide.addText(k.icon, { x: x + cardW - 0.85, y: y + 0.15, w: 0.65, h: 0.6, margin: 0, isTextBox: true, fontSize: 26, align: 'right', valign: 'top' });
+        slide.addText(k.label, { x: x + 0.28, y: y + cardH * 0.58, w: cardW - 0.45, h: cardH * 0.28, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: MUTED, valign: 'top', fit: 'shrink' });
+        steps().push(step);
+      });
+    }
+
+    // 2. One slide per section: short bullets as a Claude-style card grid; longer points stacked; tables alone.
     for (const sec of secs) {
+      curNotes = sec.notes || '';
+      if (sec.picture) {
+        // a photo the person added: as large as the slide allows, its shape kept, the caption under it
+        const pic = pictures.get(sec.picture);
+        if (!pic || count() >= MAX_SLIDES) continue;
+        const slide = add({ masterName: 'PRISM' });
+        heading(slide, sec.title, ++sectionNo, sec.icon);
+        const boxH = BODY_BOTTOM - BODY_TOP - (sec.caption ? 0.45 : 0);
+        const boxW = W - 2 * MX;
+        const scale = Math.min(boxW / pic.w, boxH / pic.h);
+        const w = pic.w * scale, h = pic.h * scale;
+        const step = [];
+        slide.addImage({ data: pic.data.replace(/^data:/, ''), x: MX + (boxW - w) / 2, y: BODY_TOP, w, h, altText: sec.caption || pic.caption || sec.title, objectName: named(step, 'fade') });
+        steps().push(step);
+        if (sec.caption) slide.addText(sec.caption, { x: MX, y: BODY_TOP + h + 0.1, w: boxW, h: 0.35, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 14, color: MUTED, align: 'center', fit: 'shrink' });
+        continue;
+      }
       let pending = []; // text and bullets waiting for a slide
       let intro = ''; // the sentence just before a table
       let part = 0;
@@ -267,11 +418,40 @@ router.post('/pptx', async (req, res) => {
         if (!pending.length) return;
         // skip a slide that would only repeat the takeaway already on the opening slide
         if (pending.length === 1 && pending[0].kind === 'text' && key.startsWith(pending[0].text.slice(0, 80)) && pending[0].text.length <= key.length + 5) { pending = []; return; }
+
+        // Claude-style 2×2 (or 2-col) grid when every point is a short bullet
+        const shortBullets = pending.length >= 2 && pending.length <= 6
+          && pending.every((it) => it.kind === 'bullet' && it.text.length <= 110);
+        if (shortBullets && count() < MAX_SLIDES) {
+          const slide = add({ masterName: 'PRISM' });
+          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number(), sec.icon);
+          part++;
+          const cols = pending.length === 3 ? 3 : 2;
+          const rows = Math.ceil(pending.length / cols);
+          const cardW = (W - 2 * MX - GAP * (cols - 1)) / cols;
+          const cardH = Math.min(2.2, (BODY_BOTTOM - BODY_TOP - GAP * (rows - 1)) / rows);
+          pending.forEach((it, i) => {
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const x = MX + col * (cardW + GAP);
+            const y = BODY_TOP + row * (cardH + GAP);
+            const step = [];
+            slide.addShape(pptx.ShapeType.roundRect, { x, y, w: cardW, h: cardH, rectRadius: 0.12, fill: { color: PALE }, line: { color: LINE, width: 0.75 }, objectName: named(step, 'fade', { bg: true }) });
+            slide.addShape(pptx.ShapeType.ellipse, { x: x + 0.18, y: y + 0.22, w: 0.4, h: 0.4, fill: { color: BARS[i % 4][0] }, line: { color: BARS[i % 4][0], width: 0 } });
+            slide.addText(it.number ? String(it.number) : String(i + 1), { x: x + 0.18, y: y + 0.22, w: 0.4, h: 0.4, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 12, bold: true, color: WHITE, align: 'center', valign: 'middle' });
+            const runs = (it.runs.length ? it.runs : [{ text: it.text, options: {} }]).map((r) => ({ text: r.text, options: { ...r.options } }));
+            slide.addText(runs, { x: x + 0.7, y: y + 0.18, w: cardW - 0.9, h: cardH - 0.36, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: INK, valign: 'middle', fit: 'shrink', objectName: named(step, 'fade', { text: true }) });
+            steps().push(step);
+          });
+          pending = [];
+          return;
+        }
+
         let page = [], used = 0;
         const emit = () => {
           if (!page.length || count() >= MAX_SLIDES) { page = []; used = 0; return; }
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number());
+          heading(slide, (sec.title || 'Answer') + (part ? ' (continued)' : ''), number(), sec.icon);
           part++;
           let y = BODY_TOP;
           page.forEach((it, n) => {
@@ -313,7 +493,7 @@ router.post('/pptx', async (req, res) => {
         const total = weight.reduce((a, b) => a + b, 0);
         for (let p = 0; p < pages && count() < MAX_SLIDES; p++) {
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'The figures') + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), number());
+          heading(slide, (sec.title || 'The figures') + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), number(), sec.icon);
           if (says) { const step = []; slide.addText(says, { x: MX, y: 1.55, w: W - 2 * MX, h: 0.55, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: INK, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
           const rows = [
             it.header.map((h, c) => ({ text: h, options: { bold: true, fill: { color: INK }, color: WHITE, align: alignOf(c) } })),
@@ -329,6 +509,7 @@ router.post('/pptx', async (req, res) => {
       flush();
     }
 
+    curNotes = '';
     // 3. Closing: where this came from, on the same dark plum as the opening.
     const last = add();
     last.background = { color: INK };
@@ -338,7 +519,8 @@ router.post('/pptx', async (req, res) => {
 
     const built = await pptx.write({ outputType: 'nodebuffer' });
     // If the motion cannot be added, the plain deck is still a good deck.
-    const buffer = await animate(built, plan).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
+    const buffer = await animate(built, motion).catch((err) => { console.warn('pptx export: sent without animations:', err.message); return built; });
+    await keepDownload(req, res, { format: 'pptx', variant: plan?.colors ? 'custom' : (Object.hasOwn(THEMES, String(themeName)) ? String(themeName) : 'prism'), title: safeName(title || question), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title || question)}.pptx"`);
     res.send(buffer);

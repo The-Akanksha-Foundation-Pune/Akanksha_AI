@@ -29,6 +29,7 @@ export function normaliseQuestions(input) {
       options: cleanList(q?.options, MAX_OPTIONS),
       extra: cleanList(q?.extra_options, 3),
       sql: typeof q?.options_sql === 'string' ? q.options_sql.trim() : '',
+      multi: q?.multi === true,
     }))
     .filter((q) => q.question)
     .slice(0, MAX_QUESTIONS);
@@ -49,7 +50,9 @@ async function withRealOptions(q, ctx) {
   }
   const seen = new Set(options.map((o) => o.toLowerCase()));
   for (const e of q.extra) if (!seen.has(e.toLowerCase())) { options = [...options, e]; seen.add(e.toLowerCase()); }
-  return { question: q.question, options, fromData };
+  // multi: the person may tick several values (two years, three subjects). The catch-alls stand alone: "Overall"
+  // with a subject beside it would mean nothing, so the dialog clears the rest when one of `exclusive` is chosen.
+  return { question: q.question, options, fromData, multi: q.multi, exclusive: q.multi ? q.extra : [] };
 }
 
 // Plain-text version of the questions, saved as the assistant's message so the chat reads sensibly later.
@@ -69,6 +72,7 @@ export default {
           'If a detail that would materially change the answer is missing, call ask_user instead of guessing. ' +
           'Typical missing details: academic year, assessment round (BOY, MOY, EOY), subject or overall, grade, school or city, and the measure wanted (average score, count, percentage). ' +
           'For a question about assessment scores, the academic year and the subject (one subject, or overall across subjects) both matter; ask for whichever is not given. ' +
+          'For assessment scores the rules above also require one question on whether absent students are included; it goes in the same ask_user call. ' +
           `Ask only for what is missing and matters: at most ${MAX_QUESTIONS} questions, each short, each with 2 to ${MAX_OPTIONS} short options, the most likely first. ` +
           'Choices that are values stored in the data (academic year, school, city, grade, subject, assessment round, and anything else that is a column value) must come from the database, never from your memory or the examples above: ' +
           'set options_sql to one SELECT that lists them, for example SELECT DISTINCT academic_year FROM student_attendance_data ORDER BY academic_year DESC. ' +
@@ -79,6 +83,7 @@ export default {
           'The app runs that query and shows what it returns, so also fill options with your best guess in case it fails. ' +
           'For choices that are not data (the measure wanted, "this year" or "last year"), write options yourself and set options_sql to an empty string. ' +
           'Put a catch-all such as "Overall" or "All schools" in extra_options, not in options; it is added after the real values. ' +
+          'Set multi to true on every question about the academic year, the assessment round or type, or the subject, so the person can tick several; the reply then lists the chosen values separated by commas, and the answer covers each of them, shown side by side. ' +
           'Do not ask when the question, the conversation or the user\'s preferences already settle the detail, when the user has told you to use your judgement, or when the detail would not change the answer. ' +
           'When you call ask_user, write no other text and make no further tool calls; the user\'s choices arrive as their next message.',
       },
@@ -105,8 +110,9 @@ export default {
                   options: { type: 'array', items: { type: 'string' }, description: 'Two to six short answer choices, most likely first. Used as they are when options_sql is empty; otherwise only if that query fails.' },
                   options_sql: { type: 'string', description: 'One SELECT returning a single column with the real values to offer (up to 40 rows, most likely first), e.g. SELECT DISTINCT academic_year FROM student_attendance_data ORDER BY academic_year DESC. Required whenever the choices are values in the data. Empty string when they are not.' },
                   extra_options: { type: 'array', items: { type: 'string' }, description: 'Up to three catch-all choices added after the real values, e.g. "Overall", "All schools". Empty array if none.' },
+                  multi: { type: 'boolean', description: 'true when the person may choose several of the options at once: always for academic year, assessment round or type, and subject; also school, grade or city when comparing several makes sense. false when exactly one answer is possible (include or exclude, the measure wanted).' },
                 },
-                required: ['question', 'options', 'options_sql', 'extra_options'],
+                required: ['question', 'options', 'options_sql', 'extra_options', 'multi'],
                 additionalProperties: false,
               },
             },

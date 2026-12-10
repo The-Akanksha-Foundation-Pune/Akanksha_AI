@@ -52,6 +52,15 @@ rm -rf client/dist.prev
 [ -d client/dist ] && mv client/dist client/dist.prev
 mv client/dist.next client/dist
 
+# When the GitHub runner finishes a job it ends every process that carries that job's
+# RUNNER_TRACKING_ID in its environment ("Cleaning up orphan processes"). `--update-env` below hands
+# this shell's environment to the app, so the app carried the id and was ended a moment after every
+# deploy; PM2 then started it again: two restarts and a second gap per deploy, the second one after
+# the health checks had passed (seen in the deploy log of 9 Dec 2026). Blanked, the id matches no
+# job. This also covers a PM2 daemon that the lines below have to start. By hand over SSH the
+# variable does not exist and this changes nothing.
+export RUNNER_TRACKING_ID=""
+
 say "Restarting $APP_NAME"
 if pm2 describe "$APP_NAME" >/dev/null 2>&1; then
   pm2 restart "$APP_NAME" --update-env

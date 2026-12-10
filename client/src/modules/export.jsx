@@ -1,88 +1,96 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import ExportPanel from './exportPanel.jsx'
+import Icon from './icons.jsx'
+import { downloadStoredFile } from './files.jsx'
 
-// Looks for the slides. Colours only; the layout and motion are the same in all. The names must match THEMES in
-// server/src/modules/export/pptx.js; the swatch is that theme's dark colour, its accent and two of its bars.
-const DECK_THEMES = [
+// Export downloads, made only when a button here is clicked (the model never creates files). For slides the
+// server reads the answer in its context and picks the look itself (plan.js); suggestDeckTheme below is only the
+// fallback it uses when that step is off or fails. Ids must stay in step with server THEMES.
+export const DECK_THEMES = [
   { id: 'prism', name: 'Prism', swatch: ['#3A3050', '#FFD08A', '#22B8CF', '#845EF7'] },
   { id: 'ocean', name: 'Ocean', swatch: ['#12355B', '#BFE0F5', '#2A9D8F', '#4EA8DE'] },
   { id: 'forest', name: 'Forest', swatch: ['#1F3D2B', '#CFE3B4', '#81B29A', '#E07A5F'] },
   { id: 'berry', name: 'Berry', swatch: ['#5A1F3D', '#F5C6D6', '#B56576', '#F6BD60'] },
   { id: 'slate', name: 'Slate', swatch: ['#2B2F36', '#D9DEE7', '#3B82F6', '#94A3B8'] },
 ]
-const THEME_KEY = 'akanksha_ai_deck_theme' // the look this person last chose; Prism until they choose another
-const savedTheme = () => { try { const t = localStorage.getItem(THEME_KEY); return DECK_THEMES.some((x) => x.id === t) ? t : 'prism' } catch { return 'prism' } }
 
-// "Download as Word" and "Download as slides" for a finished answer. Both call the export module on the server.
-export default function ExportAction({ conversation, message, database, modelLabel }) {
-  const [busy, setBusy] = useState(false)
+/** Pick a slide look from what the answer is about (no user menu). */
+export function suggestDeckTheme({ title = '', question = '', markdown = '', database = '' } = {}) {
+  const text = `${title}\n${question}\n${String(markdown).slice(0, 4000)}\n${database}`.toLowerCase()
+  const hits = (re) => (text.match(re) || []).length
+  const ranked = [
+    ['forest', hits(/\b(raz|reading|literacy|comprehension|fluency|level assessed|assessment round|jr\.?\s*kg|sr\.?\s*kg|grade [1-8])\b/g)],
+    ['ocean', hits(/\b(visit|helpdesk|ticket|tether|device issue|wifi|laptop|it visit)\b/g)],
+    ['berry', hits(/\b(alumni|college|internship|graduate|mentoring|career outcome)\b/g)],
+    ['slate', hits(/\b(staff|employee|attrition|relieving|finance|invoice|payroll|consultant|cost centre|headcount)\b/g)],
+  ].sort((a, b) => b[1] - a[1])
+  if (ranked[0][1] > 0) return ranked[0][0]
+  return 'prism'
+}
+
+export const savedTheme = () => 'prism' // kept for older imports; content pick is used instead
+
+// Buttons under every finished answer (icons, user request 9 Dec 2026). Each opens the panel (exportPanel.jsx) that
+// shows the file before it is saved; Download and the Redesign chat are in the panel. A download from the panel is
+// kept in My Files like before, and listed under the answer.
+export default function ExportAction({ conversation, message, database, modelLabel, onMessageChange }) {
+  const [open, setOpen] = useState(null) // { kind, source }
   const [error, setError] = useState('')
-  const [theme, setTheme] = useState(savedTheme)
-  const [picking, setPicking] = useState(false) // the theme list is open
-  const pickerRef = useRef(null)
-  useEffect(() => {
-    if (!picking) return undefined
-    const close = (e) => { if (e.key === 'Escape' || (e.type === 'mousedown' && !pickerRef.current?.contains(e.target))) setPicking(false) }
-    document.addEventListener('mousedown', close); document.addEventListener('keydown', close)
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
-  }, [picking])
-  const choose = (id) => {
-    setTheme(id); setPicking(false)
-    try { localStorage.setItem(THEME_KEY, id) } catch { /* the choice just is not remembered */ }
-    download('pptx', id)
-  }
+  const [saved, setSaved] = useState('')
 
-  // kind: 'docx' (Word) or 'pptx' (slides: the question, then a slide per section, tables on their own slides)
-  const download = async (kind = 'docx', deckTheme = theme) => {
+  const ctx = () => {
     const idx = conversation.messages.findIndex((m) => m.id === message.id)
     const question = [...conversation.messages.slice(0, idx)].reverse().find((m) => m.role === 'user')?.content || ''
-    setBusy(kind); setError('')
-    try {
-      const res = await fetch(`/api/modules/export/${kind}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(kind === 'pptx'
-          ? { title: conversation.title, question, markdown: message.content, coverage: message.extras?.coverage, theme: deckTheme }
-          : { title: conversation.title, question, markdown: message.content, database, model: modelLabel }),
-      })
-      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `Export failed (${res.status})`) }
-      const blob = await res.blob()
-      const name = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || `report.${kind}`
-      const url = URL.createObjectURL(blob)
-      const link = Object.assign(document.createElement('a'), { href: url, download: name })
-      document.body.appendChild(link); link.click(); link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 2000)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(false)
+    // the questions before this one, so the slide and page plans know what the chat was about
+    const context = conversation.messages.slice(0, idx).filter((m) => m.role === 'user').map((m) => m.content).slice(-4, -1)
+    return {
+      title: conversation.title,
+      question,
+      context,
+      markdown: message.content,
+      coverage: message.extras?.coverage,
+      database,
+      model: modelLabel,
+      messageId: message.id,
+      conversationId: conversation.id,
     }
   }
+  const show = (kind) => setOpen({ kind, source: ctx() })
+  const kept = (file) => {
+    onMessageChange?.({ files: [file, ...(message.files || []).filter((f) => !(f.format === file.format && (f.variant || '') === (file.variant || '')))] })
+    setSaved(file.name || 'Saved to My Files')
+  }
+
+  // Icon buttons: the name is in the hover label and for screen readers, not on the button.
+  const FILES = [
+    { kind: 'docx', icon: 'word', label: 'Word / Docs', title: 'Word document: see it, change it, download it (also opens in Google Docs)' },
+    { kind: 'xlsx', icon: 'excel', label: 'Excel / Sheets', title: 'Spreadsheet: see it, then download (also opens in Google Sheets)' },
+    { kind: 'pptx', icon: 'slides', label: 'Slides', title: 'Slides: Prism reads the answer and plans a short deck; see it, change it, download it' },
+    { kind: 'page', icon: 'page', label: 'Web page', title: 'Web page: Prism designs a page from the answer and keeps it in Artifacts' },
+    { kind: 'pdf', icon: 'pdf', label: 'PDF', title: 'PDF: see it, change it, download it' },
+  ]
 
   return (
     <>
-      <button type="button" className="action-btn" onClick={() => download('docx')} disabled={!!busy} title="Download this answer as a Word document">
-        {busy === 'docx' ? 'Preparing…' : '⬇ Download as Word'}
-      </button>
-      <span className="deck-btn" ref={pickerRef}>
-        <button type="button" className="action-btn" onClick={() => download('pptx')} disabled={!!busy} title={`Download this answer as PowerPoint slides in the ${DECK_THEMES.find((t) => t.id === theme)?.name} look: the question, a slide for each part of the answer, and each table on its own slide`}>
-          {busy === 'pptx' ? 'Preparing…' : '⬇ Download as slides'}
-        </button>
-        <button type="button" className="action-btn deck-more" onClick={() => setPicking((o) => !o)} disabled={!!busy} aria-haspopup="menu" aria-expanded={picking} aria-label="Choose a look for the slides" title="Choose a look for the slides">▾</button>
-        {picking && (
-          <div className="deck-menu" role="menu">
-            <div className="deck-menu-head">Look of the slides</div>
-            {DECK_THEMES.map((t) => (
-              <button key={t.id} type="button" role="menuitemradio" aria-checked={t.id === theme} className={`deck-theme ${t.id === theme ? 'on' : ''}`} onClick={() => choose(t.id)}>
-                <span className="deck-swatch">{t.swatch.map((c) => <i key={c} style={{ background: c }} />)}</span>
-                <span>{t.name}</span>
-                {t.id === 'prism' && <em>default</em>}
-              </button>
-            ))}
-            <div className="deck-menu-foot">Choosing a look downloads the slides in it and remembers it for next time.</div>
-          </div>
-        )}
+      <span className="action-group" role="group" aria-label="Make a file from this answer">
+        {FILES.map((f) => (
+          <button key={f.kind} type="button" className="action-btn icon tip" onClick={() => show(f.kind)} aria-label={f.title} data-tip={f.label}>
+            <Icon name={f.icon} />
+          </button>
+        ))}
       </span>
       {error && <span className="error-text small">{error}</span>}
+      {saved && <span className="cached-note">Saved to My Files as {saved}.</span>}
+      {(message.files || []).length > 0 && (
+        <span className="answer-files">
+          {(message.files || []).map((f) => (
+            <button key={f.id} type="button" className="action-btn" title="Download the copy kept in My Files" onClick={() => downloadStoredFile(f.id, f.name).catch((err) => setError(err.message))}>
+              {f.name || f.format}
+            </button>
+          ))}
+        </span>
+      )}
+      {open && <ExportPanel kind={open.kind} source={open.source} onClose={() => setOpen(null)} onKept={kept} />}
     </>
   )
 }

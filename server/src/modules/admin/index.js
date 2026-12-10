@@ -92,8 +92,19 @@ const EDITABLE = [
   { key: 'max_rows_per_query', group: 'Model', label: 'Rows per query', kind: 'number', def: 50, min: 10, max: 1000, help: 'Rows returned to Claude from each query as CSV. Bigger results are cut and totals appended. Fewer rows means fewer tokens.' },
   { key: 'history_turns', group: 'Model', label: 'Conversation memory', kind: 'number', def: 10, min: 1, max: 50, help: 'How many past question/answer pairs are sent with each new question.' },
   // Answers
+  { key: 'review.nightly', group: 'Nightly review', label: 'Review each day\'s answers overnight', kind: 'boolean', def: 1, help: 'At 1:30 am (India time) Prism checks the previous day\'s answers: automatic checks, then a model reads each answer against its query results and the rules. Answers it thinks are wrong go into Reported answers, and the mistakes become suggested rules for a super admin to approve. About a cent per answer.' },
+  { key: 'review.model', group: 'Nightly review', label: 'Model that reviews', kind: 'select', options: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'], def: 'claude-sonnet-5-5', help: 'Sonnet costs about a cent per answer. Opus is about twice that; Haiku is cheaper but misses more.' },
+  { key: 'review.effort', group: 'Nightly review', label: 'How hard it thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'low', help: 'Higher catches subtler mistakes and costs more.' },
+  { key: 'review.max_answers', group: 'Nightly review', label: 'Answers per night, at most', kind: 'number', def: 150, min: 1, max: 1000, help: 'A busy day has about 110 answers. Answers beyond this are not reviewed.' },
+  { key: 'review.max_usd', group: 'Nightly review', label: 'Spend per night, at most (USD)', kind: 'number', def: 3, min: 1, max: 50, help: 'The run stops when it has spent this much.' },
   { key: 'answers.cache_hours', group: 'Answers', label: 'Reuse an identical answer for (hours)', kind: 'number', def: 24, min: 0, max: 168, help: 'If the same person asks the exact same question on the same database within this window, the earlier answer is shown again at no cost. 0 turns it off.' },
+  { key: 'export.smart_slides', group: 'Answers', label: 'Slides and pages: read the answer first', kind: 'boolean', def: 1, help: 'When someone clicks Download as slides or Download / Open as page, one short model call reads the answer in its chat and plans it (titles, key figures, look). Off: the deck or page is cut from the answer\'s own headings, with no model call. The call is charged to the person\'s credit.' },
+  { key: 'export.page_effort', group: 'Answers', label: 'Pages: how hard the model thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'medium', help: 'When someone opens or downloads a page made from an answer, the model thinks about the reader and the shape of the data before it designs the page. Higher takes longer (medium: about 15 to 40 seconds) and costs a little more; low is closest to the slides.' },
+  { key: 'export.plan_model', group: 'Answers', label: 'Slides and pages: model that plans them', kind: 'select', options: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'], def: 'claude-sonnet-5-5', help: 'Sonnet plans a deck for about a cent or two; Haiku is cheaper and a little plainer.' },
+  { key: 'numbers.check', group: 'Answers', label: 'Number check under answers', kind: 'select', options: ['everyone', 'admins', 'off'], def: 'everyone', help: 'After each answer, Prism looks for every figure it wrote in the query results it got. A figure it cannot find (added up by hand, misread or made up) is listed in a small note under the answer so the reader checks it. No model call, no cost. Years, dates and whole numbers up to 12 are not checked. "admins" shows the note to admins only.' },
   { key: 'charts.enabled', group: 'Answers', label: 'Charts in answers', kind: 'boolean', def: 0, help: 'Draw a chart under an answer when a query result has a label column and numbers. Costs no tokens.' },
+  // Launch film (auth module: /me returns intro only while this is on)
+  { key: 'intro.enabled', group: 'Launch film', label: 'Show the launch film after sign-in', kind: 'boolean', def: 1, help: 'On: a person who has not watched the film sees it over the whole window, with no way to close it, until it has played to the end once. After that it opens in a smaller window once per visit, until they tick "Don\'t show me next time". Off: nobody is shown the film. It can still be opened from the "What can I ask?" page.' },
   // Voice (voice module; the option values are keys of ROLES and LANGUAGES there, keep them in step)
   { key: 'voice.roles', group: 'Voice', label: 'Who can ask by voice', kind: 'select', options: ['admin', 'admin, analyst', 'everyone'], def: 'admin', help: 'A microphone in the chat box. The recording is sent to ElevenLabs, a company outside Akanksha, and comes back as text that is asked as the question (see the switch below). Needs ELEVENLABS_API_KEY in the server\'s .env. It uses the ElevenLabs account\'s credits, not the Prism credit above.' },
   { key: 'voice.language', group: 'Voice', label: 'Language people speak in', kind: 'select', options: ['English', 'Hindi', 'Marathi', 'Detect'], def: 'English', help: 'Detect lets ElevenLabs work the language out from each recording.' },
@@ -108,7 +119,7 @@ const EDITABLE = [
   { key: 'learned.auto_approve', group: 'Learning', label: 'Thumbs up approves at once', kind: 'boolean', def: 1, help: 'On: a thumbs up makes the question and SQL usable as an example immediately. Off: it waits in the approval queue below.' },
   { key: 'learned.max_examples', group: 'Learning', label: 'Examples per question', kind: 'number', def: 3, min: 0, max: 10, help: 'How many confirmed past questions Claude is shown for a similar new question.' },
 ];
-const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Learning', 'Alerts'];
+const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Launch film', 'Learning', 'Alerts'];
 
 function normalise(def, raw) {
   if (def.kind === 'boolean') return raw === true || raw === 1 || raw === '1' || raw === 'true' ? '1' : '0';
@@ -266,6 +277,46 @@ router.get('/questions/:id', requireSuperAdmin, async (req, res) => {
     const [queries] = await pool.query('SELECT id, database_name, sql_text, row_count, duration_ms, error FROM sql_runs WHERE message_id = ? ORDER BY id', [a.id]);
     const [calls] = await pool.query('SELECT model, effort, round_no, stop_reason, input_tokens, cache_read_tokens, output_tokens, cost_usd, latency_ms, error FROM api_requests WHERE message_id = ? ORDER BY id', [a.id]);
     res.json({ answer: a, queries, calls });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- Accuracy: eval runs (`npm run eval --prefix server`, migration 015) ----
+// Read-only. The runs are made from the command line; these routes only show what each run found.
+const parseJson = (v) => { if (v == null || typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
+
+// GET /api/modules/admin/evals -> the latest 30 runs, and each case's results across the latest 10 runs
+router.get('/evals', async (req, res) => {
+  try {
+    const pool = appPool();
+    const [runs] = await pool.query('SELECT id, started_at, finished_at, label, git_commit, model, effort, cases_total, passed, failed, errored, cost_usd FROM eval_runs ORDER BY id DESC LIMIT 30');
+    const recent = runs.slice(0, 10).map((r) => r.id);
+    const [cases] = recent.length
+      ? await pool.query(`SELECT run_id, case_id, status FROM eval_results WHERE run_id IN (${recent.map(() => '?').join(',')}) ORDER BY id`, recent)
+      : [[]];
+    res.json({ enabled: true, runs: runs.map((r) => ({ ...r, cost_usd: Number(r.cost_usd) })), cases });
+  } catch (err) {
+    if (/eval_runs|eval_results/.test(err.message) && /doesn't exist/.test(err.message)) return res.json({ enabled: false, runs: [], cases: [] });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/modules/admin/evals/:id -> one run with every case's checks, answer and queries
+router.get('/evals/:id', async (req, res) => {
+  try {
+    const pool = appPool();
+    const [[run]] = await pool.query('SELECT * FROM eval_runs WHERE id = ?', [Number(req.params.id)]);
+    if (!run) return res.status(404).json({ error: 'No such run' });
+    const [results] = await pool.query(
+      `SELECT id, case_id, database_name, question, status, score, checks, expected, answer, queries, model, route, cost_usd, latency_ms, error
+         FROM eval_results WHERE run_id = ? ORDER BY FIELD(status, 'error', 'fail', 'pass'), case_id, id`,
+      [run.id],
+    );
+    res.json({
+      run: { ...run, cost_usd: Number(run.cost_usd) },
+      results: results.map((r) => ({ ...r, checks: parseJson(r.checks) || [], expected: parseJson(r.expected) || [], queries: parseJson(r.queries) || [], cost_usd: Number(r.cost_usd) })),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
