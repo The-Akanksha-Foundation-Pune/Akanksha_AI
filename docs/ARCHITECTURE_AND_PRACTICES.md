@@ -258,6 +258,8 @@ rules      server/prompts/RULES.md, then rules approved from the nightly review
 sql (10)   (cached 1 h) "You have read-only access to the MySQL database "<db>" through the run_sql tool ... Schema of <db> ..."
 12, 13, 14 when to call ask_user, note_coverage and suggest_new_chat (static text)
 glossary   (cached, 15) "Agreed definitions for this database ... - active student: ..."
+finance    (17) Kaleidoscope Finance access: no access = answer no money question; a project-limited
+           profile, on Budget, Finance or pazy = the figures cover only those projects
 memory     (cached per person, 18) the person's answer style and notes
 learned    (20) "Past questions on this database that users confirmed were answered correctly ... "
 export     (25) files come from the buttons under the answer, not from the model
