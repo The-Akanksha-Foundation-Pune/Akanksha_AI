@@ -48,10 +48,17 @@ export async function reportsReady() {
 // the same choices.
 export async function questionFor(messageId) {
   const [[msg]] = await appPool().query(
-    `SELECT m.id, m.conversation_id, m.content, m.created_at, c.user_id, c.database_name
+    `SELECT m.id, m.conversation_id, m.content, m.created_at, c.user_id, c.database_name AS chat_database
        FROM messages m JOIN conversations c ON c.id = m.conversation_id
       WHERE m.id = ? AND m.role = 'assistant'`, [messageId]);
   if (!msg) return null;
+  // The database this answer was given on. A chat in Auto mode can switch database for a later question, so
+  // conversations.database_name may be another one by now (10 Dec 2026: the nightly review called three answers
+  // wrong for refusing "AFDW" when they had been answered on dr_workspace and akanksha_production).
+  // The model calls record it per answer; a reused answer has none, so the chat's database is the fallback.
+  const [[used]] = await appPool().query(
+    'SELECT database_name FROM api_requests WHERE message_id = ? AND database_name IS NOT NULL ORDER BY id DESC LIMIT 1', [messageId]);
+  msg.database_name = used?.database_name || msg.chat_database;
   const [before] = await appPool().query(
     `SELECT role, content FROM messages
       WHERE conversation_id = ? AND role IN ('user','assistant') AND (created_at < ? OR (created_at = ? AND id < ?))
