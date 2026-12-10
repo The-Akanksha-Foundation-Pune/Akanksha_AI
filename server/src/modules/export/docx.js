@@ -5,7 +5,9 @@ import { dbLabel } from '../../dbLabels.js';
 import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell,
   WidthType, AlignmentType, BorderStyle, ShadingType, ExternalHyperlink, PageNumber, Footer, Header,
+  VerticalAlignTable, HeightRule, TableLayoutType,
 } from 'docx';
+import { renderDocumentTable, TableLayoutError } from './tableRenderer.js';
 
 const router = Router();
 
@@ -38,6 +40,70 @@ function runs(tokens, style = {}) {
 }
 
 const HEADING = { 1: HeadingLevel.HEADING_1, 2: HeadingLevel.HEADING_2, 3: HeadingLevel.HEADING_3, 4: HeadingLevel.HEADING_4 };
+const INK = '1F3864';
+const PALE = 'E7EEF8';
+const LINE = 'BFBFBF';
+const RULE = { style: BorderStyle.SINGLE, size: 4, color: LINE };
+const HEAD_RULE = { style: BorderStyle.SINGLE, size: 4, color: INK };
+const BOX = { top: RULE, bottom: RULE, left: RULE, right: RULE };
+const HEAD_BOX = { top: HEAD_RULE, bottom: HEAD_RULE, left: HEAD_RULE, right: HEAD_RULE };
+
+function plainCell(cell) {
+  if (!cell) return '';
+  const walk = (list) => {
+    let text = '';
+    for (const t of list || []) {
+      if (t.type === 'text' || t.type === 'escape' || t.type === 'codespan') text += t.text || '';
+      else if (t.type === 'br') text += '\n';
+      else if (t.tokens) text += walk(t.tokens);
+      else if (t.text) text += t.text;
+    }
+    return text;
+  };
+  return (cell.tokens ? walk(cell.tokens) : String(cell.text || '')).trim();
+}
+
+export function wordTable(token) {
+  const header = token.header.map(plainCell);
+  const rows = token.rows.map((row) => token.header.map((_, i) => plainCell(row[i])));
+  const align = token.header.map((cell) => (cell.align === 'right' || cell.align === 'center' ? cell.align : ''));
+  const laid = renderDocumentTable({ header, rows, align });
+  const paragraph = (tokens, isHead, alignment) => {
+    const children = runs(tokens, { bold: isHead, color: isHead ? 'FFFFFF' : '222222', size: laid.fontSize * 2 });
+    if (!children.length) children.push(new TextRun({ text: '', font: FONT, size: laid.fontSize * 2, bold: isHead, color: isHead ? 'FFFFFF' : '222222' }));
+    return new Paragraph({
+      alignment: alignment === 'right' ? AlignmentType.RIGHT : alignment === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
+      spacing: { before: 0, after: 0 },
+      children,
+    });
+  };
+  const cell = (source, i, isHead, zebra) => new TableCell({
+    width: { size: laid.colTwips[i], type: WidthType.DXA },
+    verticalAlign: VerticalAlignTable.CENTER,
+    margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    borders: isHead ? HEAD_BOX : BOX,
+    shading: { type: ShadingType.CLEAR, fill: isHead ? INK : zebra ? PALE : 'FFFFFF' },
+    children: [paragraph(source?.tokens?.length ? source.tokens : [{ type: 'text', text: '' }], isHead, laid.align[i])],
+  });
+  return new Table({
+    width: { size: laid.widthTwips, type: WidthType.DXA },
+    columnWidths: laid.colTwips,
+    layout: TableLayoutType.FIXED,
+    rows: [
+      new TableRow({
+        tableHeader: true,
+        cantSplit: true,
+        height: { value: laid.rowTwips[0], rule: HeightRule.ATLEAST },
+        children: token.header.map((source, i) => cell(source, i, true, false)),
+      }),
+      ...token.rows.map((row, n) => new TableRow({
+        cantSplit: true,
+        height: { value: laid.rowTwips[n + 1], rule: HeightRule.ATLEAST },
+        children: token.header.map((_, i) => cell(row[i], i, false, n % 2 === 1)),
+      })),
+    ],
+  });
+}
 
 // Block tokens -> docx elements
 function blocks(tokens, ctx = { listLevel: 0 }) {
@@ -77,25 +143,10 @@ function blocks(tokens, ctx = { listLevel: 0 }) {
         });
         out.push(new Paragraph({ spacing: { after: 60 } }));
         break;
-      case 'table': {
-        const border = { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' };
-        const borders = { top: border, bottom: border, left: border, right: border };
-        const cell = (c, isHead) => new TableCell({
-          borders,
-          shading: isHead ? { type: ShadingType.CLEAR, fill: 'E7EEF8' } : undefined,
-          margins: { top: 60, bottom: 60, left: 100, right: 100 },
-          children: [new Paragraph({ children: runs(c.tokens, isHead ? { bold: true } : {}), alignment: c.align === 'right' ? AlignmentType.RIGHT : c.align === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT })],
-        });
-        out.push(new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
-          rows: [
-            new TableRow({ tableHeader: true, children: t.header.map((c) => cell(c, true)) }),
-            ...t.rows.map((r) => new TableRow({ children: r.map((c) => cell(c, false)) })),
-          ],
-        }));
+      case 'table':
+        out.push(wordTable(t));
         out.push(new Paragraph({ spacing: { after: 160 } }));
         break;
-      }
       case 'hr':
         out.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' } }, spacing: { after: 160 } }));
         break;
@@ -116,7 +167,7 @@ const safeName = (s) => (String(s || 'report').replace(/[^\w\- ]+/g, '').trim().
 
 // POST /api/export/docx  { title, question, markdown, database?, queries?: [{sql, rowCount}] , model? }
 router.post('/docx', async (req, res) => {
-  const { title, question, markdown, database, queries, model } = req.body || {};
+  const { title, question, markdown, database, queries, model, preview } = req.body || {};
   if (typeof markdown !== 'string' || !markdown.trim()) return res.status(400).json({ error: 'markdown is required' });
 
   try {
@@ -173,11 +224,12 @@ router.post('/docx', async (req, res) => {
     });
 
     const buffer = await Packer.toBuffer(doc);
-    await keepDownload(req, res, { format: 'docx', title: safeName(title), buffer });
+    if (!preview) await keepDownload(req, res, { format: 'docx', title: safeName(title), buffer });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title)}.docx"`);
     res.send(buffer);
   } catch (err) {
+    if (err?.name === 'TableLayoutError') return res.status(422).json({ error: err.message });
     console.error('docx export error:', err);
     res.status(500).json({ error: err.message || 'Could not build the document' });
   }

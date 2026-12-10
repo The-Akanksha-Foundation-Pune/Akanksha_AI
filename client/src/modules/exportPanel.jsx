@@ -88,6 +88,52 @@ async function copy(text) {
 
 // ---- previews ----
 
+function DocxBlob({ blob }) {
+  const body = useRef(null)
+  const style = useRef(null)
+  const scroller = useRef(null)
+  const [state, setState] = useState('loading')
+  useEffect(() => {
+    let live = true
+    ;(async () => {
+      try {
+        const { renderAsync } = await import('docx-preview')
+        if (!live || !body.current) return
+        body.current.replaceChildren()
+        await renderAsync(blob, body.current, style.current, { className: 'docx', inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true, renderHeaders: true, renderFooters: true, useBase64URL: true })
+        if (live) setState('ready')
+      } catch (err) {
+        if (live) setState(err.message || 'Could not draw this document')
+      }
+    })()
+    return () => { live = false }
+  }, [blob])
+  useEffect(() => {
+    if (state !== 'ready' || !scroller.current) return undefined
+    const fit = () => {
+      const wrap = body.current?.querySelector('.docx-wrapper')
+      const page = wrap?.querySelector('section.docx')
+      if (!wrap || !page) return
+      wrap.style.zoom = ''
+      const room = scroller.current.clientWidth - 24
+      const k = Math.min(1, room / page.offsetWidth)
+      if (k < 1) wrap.style.zoom = String(k)
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(scroller.current)
+    return () => ro.disconnect()
+  }, [state, blob])
+  return (
+    <div className="xp-scroll fv-docx" ref={scroller}>
+      {state === 'loading' && <p className="muted fv-wait">Opening the document…</p>}
+      {state !== 'loading' && state !== 'ready' && <p className="guide-about">{state}. Download it to open it in Word.</p>}
+      <div ref={style} />
+      <div ref={body} />
+    </div>
+  )
+}
+
 function DocPreview({ title, question, markdown }) { // question '' = the block is hidden
   return (
     <div className="xp-scroll xp-paper-bg">
@@ -125,6 +171,22 @@ function SheetPreview({ sheets }) {
   )
 }
 
+const numericCell = (value) => value === '' || value == null || /^[-+]?[\d,]*\.?\d+%?$/.test(String(value))
+
+function slideCols(table) {
+  const align = table.align?.length === table.header.length ? table.align : table.header.map((_, i) => {
+    const cells = table.rows.map((row) => row[i])
+    return cells.length > 0 && cells.every(numericCell) ? 'right' : 'left'
+  })
+  if (table.widths?.length === table.header.length) {
+    const sum = table.widths.reduce((n, w) => n + w, 0) || 1
+    return { align, widths: table.widths.map((w) => `${(w / sum) * 100}%`) }
+  }
+  const weights = align.map((a, i) => (a === 'left' ? Math.max(12, String(table.header[i] || '').length) : 8))
+  const sum = weights.reduce((n, x) => n + x, 0) || 1
+  return { align, widths: weights.map((w) => `${(w / sum) * 100}%`) }
+}
+
 function SlidePreview({ slides, colors, pictures = [] }) {
   const c = (hex) => `#${hex}`
   return (
@@ -132,7 +194,7 @@ function SlidePreview({ slides, colors, pictures = [] }) {
       {slides.map((s, i) => {
         const dark = s.type === 'cover' || s.type === 'end'
         return (
-          <section key={i} className={`xp-slide ${s.type}`} style={dark ? { background: c(colors.ink), color: '#fff' } : { color: c(colors.ink) }}>
+          <section key={i} className={`xp-slide ${s.type}${s.type === 'table' ? ' table' : ''}`} style={{ ...(dark ? { background: c(colors.ink), color: '#fff' } : { color: c(colors.ink) }), ...(s.type === 'table' ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'auto minmax(0, 1fr)' } : {}) }}>
             <span className="xp-slide-no">{i + 1}</span>
             {s.type === 'cover' && <>
               <div className="xp-bars">{colors.bars.map((b, k) => <i key={k} style={{ background: c(b), height: `${[34, 56, 44, 70][k]}%` }} />)}</div>
@@ -147,17 +209,27 @@ function SlidePreview({ slides, colors, pictures = [] }) {
             {s.type === 'section' && <>
               <h3>{s.icon && <span className="xp-ico-badge" style={{ background: c(colors.accent) }}>{s.icon}</span>}{s.title}</h3>
               {s.points.length > 0 && <ul>{s.points.map((p, k) => <li key={k}>{p}</li>)}</ul>}
-              {s.table && (
-                <div className="xp-slide-table">
-                  <table>
-                    <thead><tr>{s.table.header.map((h, k) => <th key={k} style={{ background: c(colors.ink), color: '#fff' }}>{h}</th>)}</tr></thead>
-                    <tbody>{s.table.rows.map((r, k) => <tr key={k}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody>
-                  </table>
-                  {s.table.total > s.table.rows.length && <p className="xp-more">…and {s.table.total - s.table.rows.length} more rows on the next slides</p>}
-                </div>
-              )}
               {s.notes && <p className="xp-notes">Speaker notes: {s.notes}</p>}
             </>}
+            {s.type === 'table' && s.table && (() => {
+              const cols = slideCols(s.table)
+              const share = `${100 / (s.table.rows.length + 1)}%`
+              const ink = c(colors.ink)
+              const place = (a) => (a === 'right' ? 'r' : a === 'center' ? 'c' : 'l')
+              const band = (k) => (k % 2 ? { background: c(colors.pale || colors.soft) } : {})
+              return (
+                <>
+                  <h3 style={{ gridRow: 1 }}>{s.icon && <span className="xp-ico-badge" style={{ background: c(colors.accent) }}>{s.icon}</span>}{s.title}</h3>
+                  <div className="xp-slide-table" style={{ gridRow: 2, gridColumn: 1, minWidth: 0, maxWidth: '100%', minHeight: 0, width: '100%', height: '100%', overflow: 'hidden' }}>
+                    <table style={{ width: '100%', maxWidth: '100%', height: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}>
+                      <colgroup>{cols.widths.map((w, k) => <col key={k} style={{ width: w }} />)}</colgroup>
+                      <thead><tr style={{ height: share, background: ink }}>{s.table.header.map((h, k) => <th key={k} className={place(cols.align[k])} style={{ background: ink, color: '#fff', borderColor: ink, height: share }}>{h}</th>)}</tr></thead>
+                      <tbody>{s.table.rows.map((r, k) => <tr key={k} style={{ height: share }}>{r.map((v, j) => <td key={j} className={place(cols.align[j])} style={{ height: share, ...band(k) }}>{v}</td>)}</tr>)}</tbody>
+                    </table>
+                  </div>
+                </>
+              )
+            })()}
             {s.type === 'picture' && <>
               <h3>{s.icon && <span className="xp-ico-badge" style={{ background: c(colors.accent) }}>{s.icon}</span>}{s.title}</h3>
               {pictures.find((p) => p.id === s.image) && <img className="xp-slide-pic" src={pictures.find((p) => p.id === s.image).data} alt={s.caption || ''} />}
@@ -219,6 +291,9 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
       } else if (kind === 'xlsx') {
         const r = await postJson('/api/modules/export/xlsx', { ...base, ...head, markdown: state.markdown, preview: true })
         setView({ sheets: r.sheets })
+      } else if (kind === 'docx') {
+        const { blob } = await postBlob('/api/modules/export/docx', { ...base, ...head, markdown: state.markdown, preview: true })
+        setView({ docx: blob, markdown: state.markdown })
       } else if (kind === 'pdf') {
         const { blob, name } = await postBlob('/api/modules/export/pdf', { ...base, ...head, markdown: state.markdown, preview: true }) // a preview is not kept in My Files
         if (pdfUrl.current) URL.revokeObjectURL(pdfUrl.current)
@@ -349,7 +424,8 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
                 : kind === 'pdf' ? <iframe className="page-panel-frame" title="PDF preview" src={view.pdf} />
                   : kind === 'xlsx' ? <SheetPreview sheets={view.sheets} />
                     : kind === 'pptx' ? <SlidePreview slides={view.slides} colors={view.colors} pictures={pictures} />
-                      : <DocPreview title={doc.title || source?.title} question={doc.showQuestion === false ? '' : source?.question} markdown={view.markdown} />
+                      : kind === 'docx' && view.docx ? <DocxBlob blob={view.docx} />
+                        : <DocPreview title={doc.title || source?.title} question={doc.showQuestion === false ? '' : source?.question} markdown={view.markdown} />
             )}
           </div>
           {chatOpen && source && (
