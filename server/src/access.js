@@ -7,6 +7,7 @@
 //     (when any exist for that database) restrict the role to just those tables.
 import { appPool, allSettings } from './appDb.js';
 import { loadSchema } from './schema.js';
+import { financeAllows, financeTableLimit, isFinanceDb } from './financeAccess.js';
 
 let cache = { at: 0, rules: [] };
 const TTL = 30_000;
@@ -35,7 +36,15 @@ export async function isRestricted(user) {
 }
 
 // Databases this user may see, given the full list.
+// Finance databases (Budget, Finance, pazy) also need Finance access in Kaleidoscope, for everyone, admins
+// included (financeAccess.js).
 export async function filterDatabases(user, databases) {
+  const out = [];
+  for (const d of await filterByRole(user, databases)) if (await financeAllows(user, d.name)) out.push(d);
+  return out;
+}
+
+async function filterByRole(user, databases) {
   if (isAdmin(user)) return databases;
   const rules = (await allRules()).filter((r) => r.role === user.role);
   if (!rules.length) return databases;
@@ -60,6 +69,7 @@ export async function visibleTableSet(user, database, allTableNames) {
 }
 
 export async function canUseDatabase(user, database) {
+  if (isFinanceDb(database) && !(await financeAllows(user, database))) return false;
   if (isAdmin(user)) return true;
   const visible = await filterDatabases(user, [{ name: database }]);
   return visible.length === 1;
@@ -178,9 +188,11 @@ export async function allowedTableSet(user, database, allTableNames) {
   const scope = await scopeFor(database);
   const role = await visibleTableSet(user, database, allTableNames);
   const priv = privateTables(database, allTableNames);
-  if (!scope && !role && !priv.size) return null;
+  const fin = await financeTableLimit(user, database); // a project-limited finance profile: project-tied tables only
+  if (!scope && !role && !priv.size && !fin) return null;
   let base = scope ? allTableNames.filter((t) => scope.has(t)) : allTableNames;
   if (role) base = base.filter((t) => role.has(t));
+  if (fin) base = base.filter((t) => fin.has(t.toLowerCase()));
   if (priv.size) base = base.filter((t) => !priv.has(t));
   return new Set(base);
 }

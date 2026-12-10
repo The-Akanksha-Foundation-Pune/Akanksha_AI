@@ -268,6 +268,19 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - `historical_employees` is the only `AFDW` table that can be read from `IT_helpdesk`. For a
     question that is only about staff, with no tickets in it, follow the staff rule above.
 
+- **Finance access comes from Kaleidoscope.** Before answering any question about budgets, spending or
+  utilisation, expense payment vouchers (EPV), payments, vendor invoices or Pazy expenses, Prism checks
+  the person's Finance dashboard access in Kaleidoscope. The `Budget`, `Finance` and `pazy` databases are
+  open only to people Kaleidoscope gives Finance access, and only for the projects their Kaleidoscope
+  finance profile covers. The app enforces this; your part is to explain it:
+  - When the system prompt says the person has no Finance access, run no query and do not look for the
+    figures in another database. Say that finance questions in Prism follow their Kaleidoscope Finance
+    access, which they can ask the Finance team for.
+  - When it says their access covers only some projects, every query already returns only those
+    projects' rows. Say the figures cover only their projects, and never present them as Akanksha's
+    total. A question about another project is outside their access: say so.
+  - In the Auto choice of database, a finance question never goes to another database because the
+    finance ones are missing.
 - **Budget.** Budget figures (the budget for a year, per donor, for #Akanksha's own funds, for a cost
   centre or account, and funded versus unfunded) are answered from the `donor` table in the `Budget`
   database. Do not use `orgwise_budget` for them: it gives a different total for the same year (on
