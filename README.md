@@ -123,6 +123,20 @@ npm run check --prefix server    # every server file parses
 npm run smoke --prefix server    # starts the server and checks health, auth refusals, the page
 ```
 
+### Nightly answer review
+
+Every night at 1:30 am (India time) Prism checks the previous day's answers (migration 019): automatic checks
+(failed queries, empty answers, known rule breaks, figures not in the query results), then a model reads each
+answer against its own query results and the rules. Answers it thinks are wrong go into Admin > Accuracy >
+Reported answers; the day's mistakes become suggested rules in Admin > Accuracy > Nightly review, which change
+nothing until a super admin approves them. About a cent per answer. A summary is emailed after each night's run
+(to `review.email_to`, default vivek.singh@akanksha.org) when the `.env` has `SMTP_SERVER`, `SMTP_PORT`,
+`SMTP_USERNAME` and `SMTP_PASSWORD`.
+
+```bash
+npm run review --prefix server -- --date 2026-12-09 --limit 10 --dry   # try it: prints findings, saves nothing
+```
+
 ### Wrong-answer reports
 
 A thumbs down asks what was wrong (a short list of reasons and "what should it have said?"), and a super

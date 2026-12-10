@@ -10,7 +10,8 @@
     "migrate": "node scripts/migrate.mjs",
     "check": "find src scripts -name '*.js' -o -name '*.mjs' | xargs -n1 node --check",
     "smoke": "node scripts/smoke.mjs",
-    "eval": "node scripts/eval.mjs"
+    "eval": "node scripts/eval.mjs",
+    "review": "node scripts/review.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
@@ -23,6 +24,7 @@
     "jszip": "^3.10.2",
     "marked": "^18.1.1",
     "mysql2": "^3.24.5",
+    "nodemailer": "^7.0.13",
     "pdfkit": "^0.21.0",
     "pptxgenjs": "^4.0.1"
   }

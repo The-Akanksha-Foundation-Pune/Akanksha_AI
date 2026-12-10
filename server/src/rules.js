@@ -5,14 +5,39 @@
 //   - the database picker (modules/autodb), where a rule beats the catalog's descriptions.
 // The file is re-read when it changes on disk, so an edit needs no restart; the next request picks it up (and
 // rewrites the prompt cache once).
+//
+// Rules a super admin approved from the nightly review (modules/review, table rule_suggestions, migration 019)
+// are added after the file, under their own heading. They are read from the database every minute and at once
+// when one is approved, edited or retired. Without the migration there are none.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appPool } from './appDb.js';
 
 const FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../prompts/RULES.md');
 let cached = { mtime: 0, text: '' };
+let approved = { text: '', changedAt: null };
+
+export async function refreshApprovedRules() {
+  try {
+    const [rows] = await appPool().query("SELECT rule_text, decided_at FROM rule_suggestions WHERE status = 'approved' ORDER BY id");
+    const [[last]] = await appPool().query("SELECT MAX(decided_at) AS at FROM rule_suggestions WHERE status IN ('approved','retired')");
+    approved = {
+      text: rows.length ? `## Rules added from the nightly review\n\n${rows.map((r) => r.rule_text.trim()).join('\n\n')}` : '',
+      changedAt: last?.at ? new Date(last.at) : null,
+    };
+  } catch {
+    approved = { text: '', changedAt: null }; // migration 019 not applied, or the app database is away
+  }
+}
+refreshApprovedRules();
+setInterval(refreshApprovedRules, 60e3).unref();
 
 export function rulesText() {
+  return [fileRules(), approved.text].filter(Boolean).join('\n\n');
+}
+
+function fileRules() {
   try {
     const mtime = fs.statSync(FILE).mtimeMs;
     if (mtime !== cached.mtime) cached = { mtime, text: fs.readFileSync(FILE, 'utf8').trim() };
@@ -23,7 +48,10 @@ export function rulesText() {
 }
 
 // When the rules file last changed (null when there is none). Answers saved before this are not reused.
+// An approved or retired review rule counts as a change too.
 export function rulesChangedAt() {
-  rulesText();
-  return cached.mtime ? new Date(cached.mtime) : null;
+  fileRules();
+  const file = cached.mtime ? new Date(cached.mtime) : null;
+  if (!approved.changedAt) return file;
+  return !file || approved.changedAt > file ? approved.changedAt : file;
 }

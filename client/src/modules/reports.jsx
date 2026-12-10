@@ -89,7 +89,7 @@ function Review({ id, reasons, onChanged }) {
   return (
     <div className="q-detail rp-review">
       <div className="muted small">
-        {r.source === 'feedback' ? 'Thumbs down from the person who asked' : 'Marked wrong by a super admin'} · {when(r.created_at)} · {r.database_name}
+        {r.source === 'feedback' ? 'Thumbs down from the person who asked' : r.source === 'nightly' ? 'Found by the nightly review' : 'Marked wrong by a super admin'} · {when(r.created_at)} · {r.database_name}
         {r.reason && <> · <b>{reasons?.[r.reason] || r.reason}</b></>}
       </div>
       {r.comment?.length > 160 && <div className="rp-comment">“{r.comment}”</div>}
@@ -174,7 +174,7 @@ export default function ReportsPanel() {
   return (
     <section className="admin-card">
       <h2>Reported answers</h2>
-      <p className="note">Answers someone said were wrong: a thumbs down from the person who asked, or marked wrong in Questions. Write the right answer and a query that works it out, then add it to the eval set so every later run checks that Prism gets it right. Super admins only.</p>
+      <p className="note">Answers someone said were wrong: a thumbs down from the person who asked, marked wrong in Questions, or found by the nightly review. Write the right answer and a query that works it out, then add it to the eval set so every later run checks that Prism gets it right. Super admins only.</p>
       <div className="rp-tabs" role="tablist">
         {Object.entries(STATUS).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={status === k} className={`type-btn ${status === k ? 'on' : ''}`} onClick={() => { setOpen(null); setStatus(k) }}>
@@ -193,6 +193,7 @@ export default function ReportsPanel() {
               {r.asked_name || r.asked_email || 'someone'} · {when(r.created_at)} · {r.database_name}
               {r.reason && <> · {data.reasons?.[r.reason] || r.reason}</>}
               {r.source === 'admin' && <> · marked by {r.reported_name || r.reported_email}</>}
+              {r.source === 'nightly' && <> · found by the nightly review</>}
               {r.status === 'in_eval' && <> · {r.has_sql ? 'checked by query' : 'checked by words'}</>}
             </span>
             {r.comment && <span className="rp-comment small">“{oneLine(r.comment, 160)}”</span>}

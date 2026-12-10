@@ -353,6 +353,17 @@
 .rp-field { display: flex; flex-direction: column; gap: 4px; }
 .rp-field textarea, .rp-field input, .rp-inline select { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
 .rp-sql { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12px !important; }
+/* Admin > Accuracy > Nightly review */
+.nr-h { font-size: 14px; margin: 16px 0 8px; display: flex; align-items: center; gap: 8px; }
+.nr-count { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; line-height: 18px; }
+.nr-item { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.nr-verdict { font-weight: 600; }
+.nr-verdict.wrong { color: var(--danger, #c0392b); }
+.nr-verdict.doubtful { color: var(--warn, #b7791f); }
+.nr-rule { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.nr-sugg.approved { border-color: var(--ok); }
+.nr-tag { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--ok); }
+.nr-date { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
 .rp-inline { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 
 /* ---------- Glossary ---------- */
