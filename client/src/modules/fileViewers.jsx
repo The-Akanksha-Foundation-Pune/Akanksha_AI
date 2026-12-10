@@ -146,7 +146,7 @@ function Slide({ slide, W, H, index }) {
         if (it.type === 'table') {
           const total = it.cols.reduce((a, b) => a + b, 0) || 1
           return (
-            <div key={i} className="fv-item" style={{ ...place(it), height: 'auto' }}>
+            <div key={i} className="fv-item fv-table" style={place(it)}>
               <table className="fv-stable">
                 <colgroup>{it.cols.map((c, k) => <col key={k} style={{ width: `${(c / total) * 100}%` }} />)}</colgroup>
                 <tbody>

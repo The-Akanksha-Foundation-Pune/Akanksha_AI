@@ -891,9 +891,14 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .xp-figs div { border-radius: 10px; padding: 18px 16px; display: flex; flex-direction: column; gap: 6px; }
 .xp-figs b { font-size: clamp(22px, 3.4vw, 38px); }
 .xp-figs span { font-size: 13px; opacity: 0.85; }
-.xp-slide-table { overflow: hidden; margin-top: 8px; font-size: clamp(9px, 1.05vw, 12px); }
-.xp-slide-table table { border-collapse: collapse; width: 100%; color: #222; }
-.xp-slide-table th, .xp-slide-table td { padding: 3px 6px; border-bottom: 1px solid #e6e6e6; text-align: left; }
+.xp-slide.table { grid-template-columns: minmax(0, 1fr); }
+.xp-slide.table h3 { margin-bottom: 12px; min-width: 0; }
+.xp-slide.table .xp-slide-table { min-width: 0; max-width: 100%; min-height: 0; width: 100%; height: 100%; overflow: hidden; font-size: clamp(12px, 1.35vw, 15px); }
+.xp-slide.table .xp-slide-table table { width: 100%; max-width: 100%; height: 100%; border-collapse: collapse; border: 1px solid #e6e6e6; table-layout: fixed; color: #222; }
+.xp-slide.table .xp-slide-table th, .xp-slide.table .xp-slide-table td { padding: 0 10px; border: 1px solid #e6e6e6; text-align: left; vertical-align: middle; overflow: hidden; overflow-wrap: anywhere; line-height: 1.25; box-sizing: border-box; }
+.xp-slide.table .xp-slide-table th { font-weight: 700; }
+.xp-slide.table .xp-slide-table td.r, .xp-slide.table .xp-slide-table th.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.xp-slide.table .xp-slide-table td.c, .xp-slide.table .xp-slide-table th.c { text-align: center; }
 .xp-notes { margin: auto 0 0; font-size: 11px; color: #777; border-top: 1px dashed #ddd; padding-top: 6px; }
 .xp-chat { width: 330px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); min-height: 0; }
 .xp-chat-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); }
@@ -1074,9 +1079,11 @@ img.fv-item { object-fit: fill; }
 .fv-tx { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; overflow-wrap: break-word; }
 .fv-tx p { white-space: inherit; }
 .fv-bu { display: inline-block; min-width: 1.1em; margin-left: -1.1em; }
+.fv-table { overflow: hidden; }
+.fv-table .fv-stable { height: 100%; }
 .fv-stable { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.fv-stable td { padding: 0; }
-.fv-stable .fv-tx { display: block; }
+.fv-stable td { padding: 0; overflow: hidden; vertical-align: middle; }
+.fv-stable .fv-tx { display: block; overflow-wrap: anywhere; }
 .fv-slide-no { align-self: flex-end; font-size: 12px; color: #6b6578; }
 .fv-notes { margin: 0; background: #fff; border-left: 3px solid #b9b3c6; padding: 8px 12px; font-size: 13px; color: #333; white-space: pre-wrap; }
 .fv-notes-toggle { align-self: flex-end; font-size: 13px; color: #444; display: flex; gap: 6px; align-items: center; }

@@ -9,7 +9,7 @@
 //   key figures  big-number cards when clear stats are in the text
 //   then         one slide per section — short bullets as a 2×2/3-col grid (Claude briefing style);
 //                longer points stacked as cards; "(continued)" when needed
-//   tables       each table on its own slide(s), up to 14 rows, header repeated
+//   tables       each table on its own slide(s), laid out by tableRenderer (header repeated when it continues)
 //   closing      dark slide: source, date, cross-check reminder
 // The coverage strip, when the answer has one, is written under the key sentence and under every table,
 // so a slide lifted out of the deck still says what its figures cover.
@@ -24,6 +24,7 @@ import { marked } from 'marked';
 import JSZip from 'jszip';
 import pptxgenModule from 'pptxgenjs';
 import { planDeck, validatePlan, THEME_IDS } from './plan.js';
+import { renderTable, tableFrame, TableLayoutError } from './tableRenderer.js';
 import { deckColors } from './colors.js';
 import { cleanPictures } from './pictures.js';
 import { keepDownload } from '../files/store.js';
@@ -52,7 +53,6 @@ const BAR_HEIGHTS = [34, 56, 44, 70]; // the mark's four bars, shortest to talle
 const WHITE = 'FFFFFF';
 const FONT = 'Calibri';
 const W = 13.33, H = 7.5, MX = 0.7; // 16:9 slide, inches
-const ROWS_PER_SLIDE = 14; // a longer table is split into equal parts, so no slide is left with one or two rows
 const BODY_TOP = 1.75, BODY_BOTTOM = 6.75, GAP = 0.2;
 const MAX_SLIDES = 40;
 
@@ -272,15 +272,24 @@ router.post('/pptx', async (req, res) => {
       if (kpis.length >= 2) slides.push({ type: 'figures', title: 'Key figures', figures: kpis.map((k) => ({ value: k.value, label: k.label, icon: k.icon || '' })) });
       for (const sec of secs) {
         if (sec.picture) { if (pictures.has(sec.picture)) slides.push({ type: 'picture', title: sec.title, image: sec.picture, caption: sec.caption || '', icon: sec.icon || '', notes: sec.notes || '' }); continue; }
-        const table = sec.items.find((i) => i.kind === 'table');
-        slides.push({
-          type: 'section', title: sec.title || 'The figures', notes: sec.notes || '', icon: sec.icon || '',
-          points: sec.items.filter((i) => i.kind !== 'table').map((i) => i.text).filter(Boolean).slice(0, 8),
-          table: table ? { header: table.header, rows: table.rows.slice(0, ROWS_PER_SLIDE), total: table.rows.length } : null,
-        });
+        const tables = sec.items.filter((i) => i.kind === 'table');
+        const points = sec.items.filter((i) => i.kind !== 'table').map((i) => i.text).filter(Boolean).slice(0, 8);
+        if (points.length || !tables.length) slides.push({ type: 'section', title: sec.title || 'The figures', notes: sec.notes || '', icon: sec.icon || '', points, table: null });
+        const theme = { ink: INK, pale: PALE, line: LINE, white: WHITE, text: INK, bar: T.BARS[3] };
+        for (const table of tables) {
+          const laid = renderTable(table, { hasLead: !!(points.length || key), hasCoverage: !!covers, theme });
+          for (const page of laid.pages) {
+            slides.push({
+              type: 'table',
+              title: (sec.title || 'The figures') + page.titleSuffix,
+              icon: sec.icon || '',
+              table: { header: page.header, align: page.align, widths: page.colW, rows: page.rows },
+            });
+          }
+        }
       }
       slides.push({ type: 'end', title: 'Where these figures come from', text: `From the Akanksha Foundation's records as they stood on ${today}.${covers ? ` ${covers}.` : ''} Prism is AI-powered and can make mistakes: cross-check before you rely on them.` });
-      return res.json({ plan, planned: !!plan, colors: { ink: INK, muted: MUTED, accent: ACCENT, soft: SOFT, mint: MINT, faint: FAINT, bars: T.BARS }, slides });
+      return res.json({ plan, planned: !!plan, colors: { ink: INK, muted: MUTED, accent: ACCENT, soft: SOFT, pale: PALE, line: LINE, mint: MINT, faint: FAINT, bars: T.BARS }, slides });
     }
 
     const pptx = new PptxGenJS();
@@ -481,28 +490,16 @@ router.post('/pptx', async (req, res) => {
         const lead = pending.length && pending[pending.length - 1].kind === 'text' ? pending.pop().text : '';
         flush();
         const says = (lead || intro || key).slice(0, 300);
-        const cols = it.header.length;
-        const pages = Math.max(1, Math.ceil(it.rows.length / ROWS_PER_SLIDE));
-        const per = Math.ceil(it.rows.length / pages) || 1;
-        const fontSize = Math.min(cols <= 4 ? 14 : cols <= 6 ? 12 : cols <= 9 ? 10 : 8, per > 10 ? 11 : 14);
-        const rowH = per > 10 ? 0.27 : 0.34; // fixed, so the table's foot is known and the coverage line sits clear of it
-        const numeric = it.header.map((_, c) => it.rows.length > 0 && it.rows.every((r) => r[c] === '' || /^[-+]?[\d,]*\.?\d+%?$/.test(r[c] || '')));
-        const alignOf = (c) => (it.align[c] === 'right' || numeric[c] ? 'right' : it.align[c] === 'center' ? 'center' : 'left');
-        // columns share the width by how long their text is, so a rank column is narrow and a name column wide
-        const weight = it.header.map((h, c) => Math.min(40, Math.max(5, h.length, ...it.rows.map((r) => (r[c] || '').length))) + 2);
-        const total = weight.reduce((a, b) => a + b, 0);
-        for (let p = 0; p < pages && count() < MAX_SLIDES; p++) {
+        const laid = renderTable(it, { hasLead: !!says, hasCoverage: !!covers, theme: { ink: INK, pale: PALE, line: LINE, white: WHITE, text: INK, bar: T.BARS[3] } });
+        if (count() + laid.pages.length > MAX_SLIDES) throw new TableLayoutError('This answer has too many tables to fit in one deck.');
+        for (const page of laid.pages) {
           const slide = add({ masterName: 'PRISM' });
-          heading(slide, (sec.title || 'The figures') + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), number(), sec.icon);
-          if (says) { const step = []; slide.addText(says, { x: MX, y: 1.55, w: W - 2 * MX, h: 0.55, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: INK, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
-          const rows = [
-            it.header.map((h, c) => ({ text: h, options: { bold: true, fill: { color: INK }, color: WHITE, align: alignOf(c) } })),
-            ...it.rows.slice(p * per, (p + 1) * per).map((r, n) => it.header.map((_, c) => ({ text: r[c] ?? '', options: { color: INK, align: alignOf(c), fill: { color: n % 2 ? PALE : WHITE } } }))),
-          ];
+          heading(slide, (sec.title || 'The figures') + page.titleSuffix, number(), sec.icon);
+          if (says) { const step = []; slide.addText(says, { x: MX, y: 1.55, w: W - 2 * MX, h: 0.5, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 16, color: INK, valign: 'top', fit: 'shrink', objectName: named(step, 'fade', { text: true }) }); steps().push(step); }
           const step = [];
-          slide.addTable(rows, { x: MX, y: says ? 2.2 : 1.75, w: W - 2 * MX, rowH, colW: weight.map((x) => ((W - 2 * MX) * x) / total), fontFace: FONT, fontSize, border: { type: 'solid', pt: 0.75, color: LINE }, margin: [1, 8, 1, 8], valign: 'middle', autoPage: false, objectName: named(step, 'fade') });
+          slide.addTable(page.cells, { ...tableFrame(page), fontFace: FONT, fontSize: page.fontSize, valign: 'middle', autoPage: false, objectName: named(step, 'fade') });
           steps().push(step);
-          if (covers) slide.addText(covers, { x: MX, y: H - 0.92, w: W - 2 * MX, h: 0.32, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 11, italic: true, color: MUTED, valign: 'middle', fit: 'shrink' });
+          if (covers) slide.addText(covers, { x: MX, y: H - 0.95, w: W - 2 * MX, h: 0.32, margin: 0, isTextBox: true, fontFace: FONT, fontSize: 11, italic: true, color: MUTED, valign: 'middle', fit: 'shrink' });
         }
         intro = '';
       }
@@ -525,6 +522,7 @@ router.post('/pptx', async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${safeName(title || question)}.pptx"`);
     res.send(buffer);
   } catch (err) {
+    if (err?.name === 'TableLayoutError') return res.status(422).json({ error: err.message });
     console.error('pptx export error:', err);
     res.status(500).json({ error: 'Could not build the slides' });
   }
