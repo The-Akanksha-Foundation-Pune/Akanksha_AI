@@ -126,8 +126,10 @@ export async function findRecentAnswer(userId, database, question, hours, notBef
        JOIN conversations c ON c.id = u.conversation_id
        JOIN messages a ON a.conversation_id = u.conversation_id AND a.role = 'assistant' AND a.status = 'complete' AND a.created_at >= u.created_at
        LEFT JOIN feedback f ON f.message_id = a.id AND f.rating = -1
+       LEFT JOIN message_extras e ON e.message_id = a.id
       WHERE c.user_id = ? AND c.database_name = ? AND u.role = 'user' AND LOWER(TRIM(u.content)) = LOWER(TRIM(?))
         AND a.created_at >= NOW() - INTERVAL ? HOUR AND a.created_at >= ? AND f.id IS NULL
+        AND (e.extras IS NULL OR JSON_EXTRACT(e.extras, '$.newChat') IS NULL) -- a "ask in a new chat" reply is not an answer to reuse
         AND NOT EXISTS (SELECT 1 FROM messages x
                          WHERE x.conversation_id = u.conversation_id AND x.role = 'user' AND x.id <> u.id
                            AND x.created_at >= u.created_at AND x.created_at <= a.created_at)

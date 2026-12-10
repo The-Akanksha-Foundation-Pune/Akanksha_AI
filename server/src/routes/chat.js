@@ -8,6 +8,7 @@ import { getSetting, getNumberSetting, appWrite } from '../appDb.js';
 import { buildSystem, buildTools, describeTool, executeTool, runHook, runGate } from '../registry.js';
 import { filterDatabases, allowedTableSet, canUseDatabase } from '../access.js';
 import { rulesText, rulesChangedAt } from '../rules.js';
+import { dbLabel } from '../dbLabels.js';
 import { clarifyText, CLARIFY_PREFIX } from '../modules/clarify/index.js';
 import { ownConversation, setConversationDatabase, addMessage, finishMessage, touchConversation, buildHistory, maybeCompact, findRecentAnswer } from '../modules/chats/index.js';
 
@@ -71,7 +72,7 @@ router.get('/databases', async (req, res) => {
     const model = await currentModel();
     const { tierConfig } = await import('../modules/router/index.js');
     const tiers = routing ? Object.fromEntries(await Promise.all(['lookup', 'aggregate', 'analysis'].map(async (t) => [t, (await tierConfig(t, model)).model]))) : null;
-    res.json({ loadedAt, default: def, databases: visible, model, routing, tiers });
+    res.json({ loadedAt, default: def, databases: visible.map((d) => ({ ...d, label: dbLabel(d.name) })), model, routing, tiers });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -182,7 +183,7 @@ router.post('/', async (req, res) => {
 
     if (switched) {
       // Say so in the answer itself, so the user and later turns can see where each answer came from.
-      const text = `_Switched to the ${database} database for this question._\n\n`;
+      const text = `_Switched to **${dbLabel(database)}** for this question._\n\n`;
       streamedText += text;
       sendEvent(res, 'text', { text });
     }
@@ -197,6 +198,7 @@ router.post('/', async (req, res) => {
     const priorTurns = history.length - 1; // earlier turns of the chat; the question is the last entry
     let final;
     let clarify = null; // set when a tool hands the turn back to the user with questions
+    let stopped = false; // a tool ended the turn (stop: true), e.g. ask_user or suggest_new_chat
     let needsBreak = false; // text was streamed in an earlier round; separate it from the next round's text
     let askedToWrite = false; // 'empty' | 'hollow': the model ended without a real answer and was asked once more to write it
     for (let round = 0; round <= maxRounds; round++) {
@@ -261,6 +263,7 @@ router.post('/', async (req, res) => {
         const r = await executeTool(tu.name, tu.input, ctx);
         sendEvent(res, 'tool_result', { id: tu.id, ui: r.ui, error: r.isError ? (r.ui?.error || r.content) : undefined });
         results.push({ type: 'tool_result', tool_use_id: tu.id, content: r.content, is_error: r.isError });
+        if (r.stop && !r.isError) stopped = true;
         if (r.stop && !r.isError && r.ui?.questions?.length) clarify = r.ui.questions;
       }
       if (clarify) {
@@ -271,6 +274,7 @@ router.post('/', async (req, res) => {
         sendEvent(res, 'clarify', { questions: clarify });
         break;
       }
+      if (stopped) break; // the tool's result is shown by the app; no further model round
       history.push({ role: 'user', content: results });
     }
 
