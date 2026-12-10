@@ -8,6 +8,8 @@ import GlossaryAdmin from './glossaryAdmin.jsx'
 import GiveAccess from './access.jsx'
 import QuestionsPanel from './questions.jsx'
 import AccuracyPanel from './accuracy.jsx'
+import ReportsPanel from './reports.jsx'
+import NightlyReview from './nightlyReview.jsx'
 
 const money = (v) => `$${Number(v || 0).toFixed(v >= 10 ? 2 : 4)}`
 const num = (v) => Number(v || 0).toLocaleString()
@@ -289,6 +291,9 @@ export default function AdminPage({ user, databases }) {
           </div>
         )}
 
+        {tab === 'accuracy' && user.isSuperAdmin && <ReportsPanel />}
+        {tab === 'accuracy' && user.isSuperAdmin && <NightlyReview />}
+        {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Nightly review']} title="Nightly review settings" />}
         {tab === 'accuracy' && <AccuracyPanel />}
         {tab === 'questions' && user.isSuperAdmin && <QuestionsPanel />}
 

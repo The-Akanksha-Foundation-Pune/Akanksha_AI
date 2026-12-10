@@ -336,6 +336,39 @@
 .action-btn.icon.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .action-btn.icon.on.bad { background: var(--user-bubble); border-color: var(--muted); }
 .feedback .hint { margin-left: 4px; }
+/* Thumbs down asks what was wrong (modules/feedback.jsx) */
+.feedback.asking { display: flex; flex-wrap: wrap; flex: 1 0 100%; }
+.fb-ask { flex: 1 0 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
+.fb-ask-title { font-size: 13px; font-weight: 600; }
+.fb-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-chip { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+.fb-chip.on { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.fb-ask textarea { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
+.fb-ask-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Reported answers (modules/reports.jsx) */
+.rp-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.rp-row { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: var(--surface); }
+.rp-row.on { border-color: var(--accent); }
+.rp-head { all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; cursor: pointer; }
+.rp-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+.rp-q { font-size: 13.5px; color: var(--text); }
+.rp-comment { color: var(--text); font-style: italic; }
+.rp-review { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 12px; }
+.rp-field { display: flex; flex-direction: column; gap: 4px; }
+.rp-field textarea, .rp-field input, .rp-inline select { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+.rp-sql { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12px !important; }
+/* Admin > Accuracy > Nightly review */
+.nr-h { font-size: 14px; margin: 16px 0 8px; display: flex; align-items: center; gap: 8px; }
+.nr-count { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; line-height: 18px; }
+.nr-item { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.nr-verdict { font-weight: 600; }
+.nr-verdict.wrong { color: var(--danger, #c0392b); }
+.nr-verdict.doubtful { color: var(--warn, #b7791f); }
+.nr-rule { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.nr-sugg.approved { border-color: var(--ok); }
+.nr-tag { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--ok); }
+.nr-date { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+.rp-inline { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 
 /* ---------- Glossary ---------- */
 .glossary-pane { border-top: 1px solid var(--border); padding: 8px 12px 10px; flex-shrink: 0; max-height: 40%; display: flex; flex-direction: column; }
@@ -1044,3 +1077,4 @@ img.fv-item { object-fit: fill; }
    back to a serif; this alias makes "Calibri" mean the nearest sans-serif instead. */
 @font-face { font-family: 'Calibri'; src: local('Calibri'), local('Carlito'), local('Segoe UI'), local('Helvetica Neue'), local('Arial'); }
 @font-face { font-family: 'Calibri'; font-weight: 700; src: local('Calibri Bold'), local('Calibri-Bold'), local('Carlito Bold'), local('Segoe UI Bold'), local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'), local('Arial Bold'), local('Arial-BoldMT'); }
+.ok-text { color: var(--ok); }
