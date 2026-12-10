@@ -14,7 +14,10 @@ export { numbersIn, numberMatches };
 export const containsNumber = (text, expected, tolerance = 0) => numbersIn(text).some((f) => numberMatches(f, expected, tolerance));
 
 const isNumeric = (v) => v !== null && v !== '' && typeof v !== 'boolean' && !(v instanceof Date) && Number.isFinite(Number(v));
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[`*_|]/g, ' ').replace(/\s+/g, ' ').trim();
+// Invisible characters (soft hyphen, zero-width spaces and joiners, BOM) are dropped: the model once wrote
+// an email with a soft hyphen inside it, which looks right on screen but did not match.
+const INVISIBLE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
+const norm = (s) => String(s ?? '').normalize('NFKC').replace(INVISIBLE, '').toLowerCase().replace(/[`*_|]/g, ' ').replace(/\s+/g, ' ').trim();
 
 // Expected values from the reference result: every numeric cell of the listed columns (default: all numeric
 // columns but the label), and the label of each row when the case names a label column.

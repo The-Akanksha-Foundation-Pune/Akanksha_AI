@@ -180,7 +180,7 @@ const valueCache = new Map();
 // Every statement goes to sql_runs, except during an eval run (`npm run eval`): the runner records the
 // answer's queries itself, and they must not show up among people's queries on the Admin page.
 function logRun(ctx, sql, result, durationMs, error, linkToMessage = true) {
-  if (ctx.eval) return;
+  if (ctx.eval || ctx.noLog) return; // eval runs, and reference queries tested in Admin > Accuracy, are not people's usage
   appWrite(
     `INSERT INTO sql_runs (message_id, conversation_id, user_id, database_name, sql_text, tables_used, row_count, truncated, duration_ms, error)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
