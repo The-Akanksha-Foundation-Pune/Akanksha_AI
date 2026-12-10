@@ -111,6 +111,14 @@ function writeSeen(userId, map) {
 // The chat that was open, per person, so a refresh comes back to it instead of a new chat (user request, 9 Dec 2026).
 const SETTINGS_TAB_KEY = 'akanksha_ai_settings_tab'
 const ACTIVE_KEY = 'akanksha_ai_active_chat'
+const PAGE_KEY = 'akanksha_ai_open_page'
+// The page to reopen after a refresh: admin, guide, board, artifacts, files or settings:<section>.
+function readPage(user) {
+  let page = null
+  try { page = sessionStorage.getItem(PAGE_KEY) } catch { return null }
+  if (page === 'admin' && user?.role !== 'admin' && !user?.isSuperAdmin) return null
+  return ['admin', 'guide', 'board', 'artifacts', 'files'].includes(page) || page?.startsWith('settings:') ? page : null
+}
 function readActive(userId) {
   try { const all = JSON.parse(localStorage.getItem(ACTIVE_KEY) || '{}'); return typeof all[userId] === 'string' ? all[userId] : null } catch { return null }
 }
@@ -178,12 +186,23 @@ export default function App() {
 }
 
 function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
-  const [adminOpen, setAdminOpen] = useState(false)
-  const [guideOpen, setGuideOpen] = useState(false) // the "What can I ask?" page
-  const [settings, setSettings] = useState(null) // the Settings page behind the gear: null, or the id of the section that is open
-  const [boardOpen, setBoardOpen] = useState(false) // the team board of pinned answers
-  const [artifactsOpen, setArtifactsOpen] = useState(false) // pages made from answers
-  const [filesOpen, setFilesOpen] = useState(false) // My Files: downloads kept for this person
+  // The page open in this tab survives a refresh (user request, 10 Dec 2026: a refresh on Admin went back to the
+  // chat). Kept in sessionStorage, so a new tab or window still opens on the chat. The open chat's address stays
+  // in the bar behind a page, so it does not decide this.
+  const [startPage] = useState(() => readPage(user))
+  const [adminOpen, setAdminOpen] = useState(startPage === 'admin')
+  const [guideOpen, setGuideOpen] = useState(startPage === 'guide') // the "What can I ask?" page
+  const [settings, setSettings] = useState(startPage?.startsWith('settings:') ? startPage.slice(9) : null) // the Settings page behind the gear: null, or the id of the section that is open
+  const [boardOpen, setBoardOpen] = useState(startPage === 'board') // the team board of pinned answers
+  const [artifactsOpen, setArtifactsOpen] = useState(startPage === 'artifacts') // pages made from answers
+  const [filesOpen, setFilesOpen] = useState(startPage === 'files') // My Files: downloads kept for this person
+  useEffect(() => {
+    const page = settings ? `settings:${settings}` : adminOpen ? 'admin' : guideOpen ? 'guide' : boardOpen ? 'board' : artifactsOpen ? 'artifacts' : filesOpen ? 'files' : null
+    try {
+      if (page) sessionStorage.setItem(PAGE_KEY, page)
+      else sessionStorage.removeItem(PAGE_KEY)
+    } catch { /* not remembered */ }
+  }, [settings, adminOpen, guideOpen, boardOpen, artifactsOpen, filesOpen])
   const [fact, setFact] = useState(null) // today's fact from the records, shown on the empty chat
   useEffect(() => { fetch('/api/modules/daily/today').then((r) => (r.ok ? r.json() : null)).then((d) => d?.fact && setFact(d.fact)).catch(() => {}) }, [])
   const [quota, setQuota] = useState(null)

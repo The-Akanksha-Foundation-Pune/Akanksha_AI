@@ -137,11 +137,11 @@ async function callModel({ system, body, schema, effort, maxTokens = 4000, label
 // ---------------------------------------------------------------------------------------------------------
 // One answer
 
-async function gather(messageId) {
+export async function gather(messageId) {
   const q = await questionFor(messageId);
   if (!q) return null;
   const [[{ status } = {}]] = await appPool().query('SELECT status FROM messages WHERE id = ?', [messageId]);
-  const [queries] = await appPool().query('SELECT sql_text AS `sql`, error FROM sql_runs WHERE message_id = ? ORDER BY id', [messageId]);
+  const [queries] = await appPool().query('SELECT sql_text AS `sql`, error, database_name FROM sql_runs WHERE message_id = ? ORDER BY id', [messageId]);
   const [earlier] = await appPool().query(
     `SELECT content FROM messages WHERE conversation_id = ? AND role IN ('user','assistant') AND created_at < ? ORDER BY created_at DESC LIMIT 6`,
     [q.conversation_id, q.created_at]);
@@ -151,10 +151,11 @@ async function gather(messageId) {
 // Runs the answer's successful queries again (read-only, the run_sql rules, not logged), for the grounding
 // check and the model review. A query that fails now is noted, not counted against the answer.
 async function rerun(item) {
-  const ctx = { database: item.database_name, user: null, userId: null, noLog: true };
   const out = [];
   for (const q of item.queries.filter((x) => !x.error).slice(-MAX_QUERIES)) {
     try {
+      // each query on the database it ran on (a linked database's tables are reached from the answer's own)
+      const ctx = { database: q.database_name || item.database_name, user: null, userId: null, noLog: true };
       const result = await guardedQuery(ctx, q.sql, { maxRows: 200, timeoutMs: 20000, linkToMessage: false });
       out.push({ sql: q.sql, text: renderResult({ ...result, rows: result.rows.slice(0, RESULT_ROWS), truncated: result.rowCount > RESULT_ROWS }, result.allRows || result.rows), rows: result.rowCount });
     } catch (err) {
@@ -171,7 +172,8 @@ export async function reviewAnswer(item, { effort }) {
     queries: item.queries, reruns, context: item.context,
   });
   const body =
-    `Database: ${item.database_name || '(none)'}\n` +
+    `Database this answer was given on: ${item.database_name || '(none)'}` +
+    (item.chat_database && item.chat_database !== item.database_name ? ` (the chat has since moved to ${item.chat_database}; judge the answer on ${item.database_name})` : '') + '\n' +
     `Answer given: ${new Date(item.created_at).toISOString().slice(0, 16).replace('T', ' ')} UTC; results below run again: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. ` +
     `Records such as tickets, visits and staff change during the day, so a small difference in a count of such records is not by itself a mistake.\n` +
     `Question: ${clip(item.question, 2000) || '(not found)'}\n` +
