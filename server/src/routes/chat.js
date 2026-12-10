@@ -160,7 +160,8 @@ router.post('/', async (req, res) => {
       ctx.messageId = assistantId;
       summary = before.summary;
       history = [...before.turns, { role: 'user', content: question }];
-      if (before.totalTurns === 0) await touchConversation(conv.id, { title: chatTitle(question) });
+      // A name the person chose stays. Only a chat still called "New chat" takes its name from the first question.
+      if (before.totalTurns === 0 && (!conv.title || conv.title === 'New chat')) await touchConversation(conv.id, { title: chatTitle(question) });
 
       // Identical recent question from the same person: reuse the earlier answer, no model call.
       if (before.totalTurns === 0) {
