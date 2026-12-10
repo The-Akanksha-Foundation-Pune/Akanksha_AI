@@ -638,6 +638,15 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .coverage.part .coverage-bar i { background: var(--c1); }
 .coverage-note { margin-top: 4px; line-height: 1.45; }
 
+/* Number check (modules/numbers.jsx) */
+.numcheck { margin-top: 8px; padding: 7px 12px; border: 1px solid var(--border); border-left: 3px solid var(--c1); border-radius: 10px; background: var(--surface); font-size: 12.5px; color: var(--muted); }
+.numcheck summary { cursor: pointer; display: flex; align-items: center; gap: 8px; list-style: none; }
+.numcheck summary::-webkit-details-marker { display: none; }
+.numcheck summary b, .numcheck li b { color: var(--text); font-weight: 600; }
+.numcheck-mark { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--c1); color: #2b1d00; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.numcheck ul { margin: 6px 0 4px 24px; padding: 0; line-height: 1.5; }
+.numcheck p { margin: 4px 0 0 24px; line-height: 1.45; }
+
 /* ---------- City map (modules/map.jsx) ---------- */
 .map-card { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 12px; }
 .map-card svg { display: block; margin-top: 4px; }

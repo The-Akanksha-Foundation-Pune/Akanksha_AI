@@ -631,6 +631,7 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
             if (payload.credits) setCredits(payload.credits)
             if (payload.cached) patchAssistant({ cached: payload.cachedAt || true })
             if (payload.model) patchAssistant({ model: payload.model, route: payload.route, meta: { model: payload.model, route: payload.route, effort: payload.effort, costUsd: payload.costUsd, latencyMs: payload.latencyMs, rounds: payload.rounds } })
+            if (payload.numbers?.unmatched?.length) patchAssistant((m) => ({ extras: { ...(m.extras || {}), numbers: payload.numbers } }))
             if (payload.stop_reason === 'max_tokens') patchAssistant({ cutOff: true })
             if (payload.refusal) patchAssistant({ error: `Prism declined this request (${payload.refusal.category || 'policy'}).` })
           }

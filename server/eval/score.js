@@ -7,25 +7,9 @@
 // rupees (30.7 crore matches anything that rounds to it). A case may allow more with `tolerance`
 // (absolute, in the expected value's own units) where two fair methods differ slightly.
 
-const NUM_RE = /(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?:\s*(crores?|cr\b|lakhs?|lacs?))?/gi;
-const SCALE = { crore: 1e7, crores: 1e7, cr: 1e7, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5 };
+import { numbersIn, numberMatches } from '../src/numberCheck.js';
 
-export function numbersIn(text) {
-  const out = [];
-  for (const m of String(text || '').matchAll(NUM_RE)) {
-    const raw = m[0].replace(/\s*[a-z]+$/i, '').replace(/,/g, '');
-    const scale = m[1] ? SCALE[m[1].toLowerCase()] || 1 : 1;
-    const value = Number(raw);
-    if (!Number.isFinite(value)) continue;
-    const decimals = raw.includes('.') ? raw.split('.')[1].length : 0;
-    out.push({ value: value * scale, step: 10 ** -decimals * scale });
-  }
-  return out;
-}
-
-export function numberMatches(found, expected, tolerance = 0) {
-  return Math.abs(found.value - expected) <= Math.max(0.5 * found.step, tolerance) + 1e-9;
-}
+export { numbersIn, numberMatches };
 
 export const containsNumber = (text, expected, tolerance = 0) => numbersIn(text).some((f) => numberMatches(f, expected, tolerance));
 

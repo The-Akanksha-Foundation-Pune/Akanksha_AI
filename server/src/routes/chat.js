@@ -1,4 +1,5 @@
 // Core chat loop. Everything Claude can do comes from the module registry; this file only streams.
+import { checkNumbers } from '../numberCheck.js';
 import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import { loadSchema, clearSchemaCache } from '../schema.js';
@@ -192,6 +193,7 @@ router.post('/', async (req, res) => {
     if (summary) system.push({ type: 'text', text: summary }); // after the cached blocks, since it changes per conversation
     const tools = await buildTools(ctx);
 
+    const priorTurns = history.length - 1; // earlier turns of the chat; the question is the last entry
     let final;
     let clarify = null; // set when a tool hands the turn back to the user with questions
     let needsBreak = false; // text was streamed in an earlier round; separate it from the next round's text
@@ -271,6 +273,27 @@ router.post('/', async (req, res) => {
       history.push({ role: 'user', content: results });
     }
 
+    // Grounding check (numberCheck.js): every figure in the answer is looked for in what Prism had in front of it (this turn's
+    // tool inputs and results, the question, earlier turns). Runs before the printed tables are appended.
+    let numbers = null;
+    const numbersMode = await getSetting('numbers.check', 'everyone');
+    if (!clarify && streamedText.trim() && (numbersMode === 'everyone' || (numbersMode === 'admins' && (req.user?.role === 'admin' || ctx.eval)))) {
+      try {
+        const sources = [summary || ''];
+        history.forEach((m, i) => {
+          if (m.role === 'assistant' && i >= priorTurns) { // this turn: only what the tools were asked, not the model's own text
+            if (Array.isArray(m.content)) for (const b of m.content) if (b.type === 'tool_use') sources.push(JSON.stringify(b.input));
+            return;
+          }
+          if (typeof m.content === 'string') sources.push(m.content);
+          else for (const b of m.content || []) sources.push(typeof b.content === 'string' ? b.content : b.text || JSON.stringify(b.content ?? ''));
+        });
+        const answerText = switched ? streamedText.replace(/^_Switched to the .*? database for this question\._\s*/, '') : streamedText;
+        numbers = checkNumbers(answerText, sources);
+        if (numbers.unmatched.length) (ctx.extras ||= {}).numbers = numbers;
+      } catch (err) { console.error('grounding check:', err.message); }
+    }
+
     // Results a tool asked to show in full go under the answer as-is; the model never retypes them.
     if (!clarify && ctx.tables?.length) {
       const text = (streamedText.trim() ? '\n\n' : '') + ctx.tables.slice(-3).join('\n\n');
@@ -298,6 +321,7 @@ router.post('/', async (req, res) => {
       effort: ctx.effort,
       usage: final?.usage,
       rounds: rounds.length,
+      numbers, // grounding check: { checked, missing, unmatched: [{ text, context }] }
       emptyRetry: askedToWrite || null, // 'empty' (no text) or 'hollow' (only pointed "above"): asked once more to write the answer
       latencyMs: info.totalLatencyMs,
       costUsd: info.costUsd ?? null,
