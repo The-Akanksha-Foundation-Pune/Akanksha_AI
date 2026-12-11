@@ -92,7 +92,7 @@ try {
     if (cookie) {
       const post = (url, body, c) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: c }, body: JSON.stringify(body) });
       const viewerEmail = `ci-viewer@${email.split('@')[1]}`;
-      const added = await post('/api/modules/auth/users', { email: viewerEmail, role: 'viewer', name: 'CI Viewer' }, cookie);
+      const added = await post('/api/modules/auth/users', { email: viewerEmail, role: 'viewer', name: 'CI Viewer', access: 'all' }, cookie);
       check('a super admin can give a viewer access', added.status === 201 || added.status === 200, `status ${added.status}`);
       const vr = await fetch(base + '/api/modules/auth/dev', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: viewerEmail }) });
       const viewerCookie = (vr.headers.get('set-cookie') || '').split(';')[0];

@@ -50,6 +50,7 @@ export async function usageFor(userId) {
 }
 
 export async function quotaStatus(user) {
+  if (user.realRole === 'admin') user = { ...user, role: 'admin' }; // an admin viewing as someone else keeps their own limits
   const limits = await limitsFor(user);
   const used = await usageFor(user.id);
   const left = (limit, n) => (limit > 0 ? Math.max(0, limit - n) : null);

@@ -78,6 +78,13 @@ assert.ok(!sqlKinds('SELECT COUNT(*) FROM historical_employees').includes('rule_
 assert.ok(sqlKinds('SELECT MAX(relieving_date) FROM historical_employees').includes('rule_text_dates'));
 assert.ok(!sqlKinds("SELECT MAX(STR_TO_DATE(relieving_date, '%d-%b-%Y')) FROM historical_employees").includes('rule_text_dates'));
 
+// Budget figures from donor (doubled FY 2027 rows); orgwise_budget and a Donor column are fine.
+const budgetKinds = (sql) => kinds(freeChecks({ answer: 'x', database: 'Budget', queries: [{ sql }], reruns: [] }));
+assert.ok(budgetKinds("SELECT SUM(Amount) FROM donor WHERE Year = 'FY 2027'").includes('rule_budget_table'));
+assert.ok(budgetKinds('SELECT SUM(Amount) FROM `Budget`.`donor`').includes('rule_budget_table'));
+assert.ok(!budgetKinds("SELECT SUM(Amount) FROM orgwise_budget WHERE Year = 'FY 2027'").includes('rule_budget_table'));
+assert.ok(!budgetKinds("SELECT Donor, SUM(Amount) FROM expense_new WHERE Donor = '#Akanksha' GROUP BY Donor").includes('rule_budget_table'));
+
 // Visits asked in a helpdesk chat: answered with queries on the tickets is flagged; declining, or asking for a new
 // chat, with no query is what RULES.md asks for, so it is not.
 const visit = { question: 'Which schools had no IT visit last month?', database: 'IT_helpdesk' };
@@ -92,7 +99,6 @@ const failedOne = freeChecks({ answer: 'x', queries: [{ sql: 'SELECT 1', error: 
 assert.equal(failedOne.issues.some(isHard), false);
 
 // Budget's grand-total row left out with a filter on Type, which is blank from April 2026: the whole year goes.
-const budgetKinds = (sql) => kinds(freeChecks({ answer: 'x', database: 'Budget', queries: [{ sql }], reruns: [] }));
 const typeDrops = (sql) => budgetKinds(sql).includes('rule_budget_type_filter');
 const SPEND = "SELECT ROUND(SUM(Amount)) FROM expense_new WHERE Account_Grouped LIKE '600000 - DIRECT EXPENSES%'";
 assert.ok(typeDrops(`${SPEND} AND Type <> 'Overall Total'`));
