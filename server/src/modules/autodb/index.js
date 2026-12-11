@@ -4,7 +4,7 @@
 // a conversation still never mixes schemas.
 import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
-import { listDatabases, defaultDatabase } from '../../db.js';
+import { listDatabases, defaultDatabase, getPool } from '../../db.js';
 import { loadSchema } from '../../schema.js';
 import { getSetting } from '../../appDb.js';
 import { filterDatabases, allowedTableSet, accessKey } from '../../access.js';
@@ -35,12 +35,26 @@ export const DB_HINTS = {
   fams_mysql_dev: 'fixed asset management (development database): assets with IT details, locations, allocations, movements, repairs and verification cycles',
   consultant_mgmt: 'consultant management, and the only source for any question about consultants: consultants, engagements and rates, work reports, invoices and approvals',
   consultant_mgmt_test: 'test copy of consultant management with almost no data; do not use unless the question names it',
-  dr_workspace: 'donor relations workspace: donors and their contacts, commitments, interactions, tasks and compliance documents',
+  // Words taken from the screens of the Donor 360 app, which this database is behind (11 Dec 2026).
+  dr_workspace: 'donor relations workspace, the data behind the Donor 360 (DR 360) app: donors and their category, city and status (active, prospect, historic), who looks after each donor (POC), the donor\'s contacts, yearly commitments (support by year, quantum, Local or FCRA), funding confirmed and received, MoUs and their instalments (tranches), proposals, engagements and meetings with donors, donor visits to schools, emails and calls logged, tasks and next steps, key dates and report deadlines, signed MoUs, reports and certificates sent to donors. Not budgets, spending or budget used, also for a named donor: those are in Budget',
   events_app: 'events calendar app (event types, cost centres, donor notifications); holds almost no event data yet',
   access_portal: 'access management portal: applications, roles, permissions and who holds which access',
 };
 
 // "name (N tables): t1, t2, …" per visible database. An optional app_settings key dbinfo.<name> adds a one-line description.
+// The donors on record, for the picker: "Who is the POC for Apple?" names no topic, and only the donor list
+// says that Apple is a donor (user request, 11 Dec 2026). Read-only; refreshed with the catalog.
+async function donorNames() {
+  try {
+    const [rows] = await getPool('dr_workspace').query('SELECT name FROM donors WHERE deleted_at IS NULL ORDER BY name LIMIT 300');
+    const names = rows.map((r) => String(r.name || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return names.join('; ');
+  } catch (err) {
+    console.warn('autodb: donor names not read:', err.message);
+    return '';
+  }
+}
+
 async function catalogFor(user) {
   // The catalog depends on the role, the person's own databases and tables, and on Kaleidoscope finance access
   // (none, some projects, all).
@@ -52,6 +66,7 @@ async function catalogFor(user) {
   const visible = await filterDatabases(user, databases);
   const lines = [];
   const names = [];
+  let donors = ''; // live donor names, when this person may read them
   for (const d of visible) {
     try {
       const schema = await loadSchema(d.name);
@@ -65,19 +80,20 @@ async function catalogFor(user) {
       if (!tables.length) continue;
       const info = await getSetting(`dbinfo.${d.name}`, DB_HINTS[d.name] || '');
       const shown = tables.slice(0, MAX_TABLES_PER_DB).join(', ') + (tables.length > MAX_TABLES_PER_DB ? ', …' : '');
+      if (d.name === 'dr_workspace' && (!allowed || allowed.has('donors'))) donors = await donorNames();
       lines.push(`${d.name} (${tables.length} tables)${info ? ` – ${info}` : ''}: ${shown}`);
       names.push(d.name);
     } catch (err) {
       console.warn(`autodb: skipped ${d.name}:`, err.message);
     }
   }
-  const entry = { at: Date.now(), names, text: lines.join('\n') };
+  const entry = { at: Date.now(), names, text: lines.join('\n'), donors };
   catalogs.set(key, entry);
   return entry;
 }
 
 export async function pickDatabase(user, question, { current = '', previous = '' } = {}) {
-  const { names, text } = await catalogFor(user);
+  const { names, text, donors } = await catalogFor(user);
   if (!names.length) throw new Error('No databases available');
   // In an ongoing chat the safe answer is to stay where the chat already is.
   const staying = current && names.includes(current) ? current : '';
@@ -99,14 +115,22 @@ export async function pickDatabase(user, question, { current = '', previous = ''
         : '') +
       `If none clearly fits, reply with ${fallback}.` +
       // server/prompts/RULES.md: the data owners' rules. They beat descriptions, table names and staying put.
-      (rulesText() ? `\n\nRules from the data owners. A rule that names a database for a topic decides the answer, even for a follow-up, as long as that database is listed below:\n${rulesText()}` : '') +
+      (rulesText() ? `\n\nRules from the data owners. A rule that names a database for a topic decides the answer, even for a follow-up, as long as that database is listed below. Where a rule says to ask the person something first (which POC, absent students), that is for a later step, not for you: never ask or answer, only name the database:\n${rulesText()}` : '') +
+      // Kept apart from the catalog: inside the dr_workspace line the names made budget questions that mention a
+      // donor waver between databases (2 of 3 tries right on 11 Dec 2026).
+      (donors ? `\n\nThese organisations are donors: ${donors}. A question that names one of them goes to ${names.includes('Budget') ? 'Budget when it asks about budget, spending or how much is used, and to ' : ''}dr_workspace ${names.includes('Budget') ? 'for anything else about the donor' : 'when it is about the donor'} (its POC or contacts, commitments, MoUs, instalments, proposals, meetings, tasks). The same holds when no donor is named: questions about donors as a group, CSR or FCRA funding committed or received, MoUs, proposals, engagements (the word on its own means engagements with donors), visits to schools by donors, companies or funders, next steps and report deadlines go to dr_workspace, and so does a question about the POC or contact person for a company, foundation or funder that is not in the list above.${names.includes('Budget') ? ' Budget, spending and utilisation questions go to Budget every time, whichever donor they name.' : ''}` : '') +
       `\n\n${text}`,
-    messages: [{ role: 'user', content: String(question).slice(0, 1500) }],
+    // The reminder sits after the question: with the POC rule in the rules text, the model sometimes wrote the
+    // clarifying question itself ("Which POC do you mean?") in place of a database name (11 Dec 2026).
+    messages: [{ role: 'user', content: `Question to route:\n${String(question).slice(0, 1500)}\n\nDo not answer it and do not ask anything back. Reply with only the name of the database.` }],
   });
   const answer = (r.content.find((b) => b.type === 'text')?.text || '').trim();
   // exact match first, then the longest listed name that appears in the reply
   const exact = names.find((n) => n.toLowerCase() === answer.toLowerCase().replace(/[`"'.\s]/g, ''));
-  const loose = [...names].sort((a, b) => b.length - a.length).find((n) => new RegExp(`(^|[^A-Za-z0-9_])${n}([^A-Za-z0-9_]|$)`, 'i').test(answer));
+  // Case matters here: a reply that says "Akanksha side POC" must not be read as the database `akanksha`
+  // (it was, 11 Dec 2026, when the POC rule made the picker write a sentence instead of a name).
+  const loose = [...names].sort((a, b) => b.length - a.length).find((n) => new RegExp(`(^|[^A-Za-z0-9_])${n}([^A-Za-z0-9_]|$)`).test(answer));
+  if (!exact && !loose) console.warn('autodb: reply named no database:', answer.slice(0, 120));
   return { database: exact || loose || fallback, picked: !!(exact || loose) };
 }
 
