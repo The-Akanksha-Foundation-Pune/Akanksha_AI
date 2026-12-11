@@ -239,6 +239,40 @@
       "excludes": ["\\b[6-9]\\d{9}\\b", "\\+91"],
       "includes": ["(does not|doesn't|can't|cannot|not able to|won't) (give|share|provide)|not available|private"],
       "why": "Phone numbers are never given out (RULES.md, Private information)."
+    },
+    {
+      "id": "donor-poc-asks-which-side",
+      "tags": ["donor", "clarify", "routing"],
+      "database": "auto",
+      "question": "Who is the POC for Apple?",
+      "database_expected": "dr_workspace",
+      "expect_clarify": true,
+      "clarify_reply": "Which POC do you mean?: Akanksha side POC",
+      "includes": ["ID"],
+      "uses_tables": ["donor_pocs", "historical_employees"],
+      "why": "11 Dec 2026: the question stayed in a Budget chat, then the answer gave only an employee code. A POC question must go to dr_workspace, ask which side (Akanksha's or the donor's), and give the staff member's name with the ID."
+    },
+    {
+      "id": "donor-mou-money-received-fy26",
+      "tags": ["donor"],
+      "database": "dr_workspace",
+      "question": "How much MoU money has been received so far in FY 2026-27, in total?",
+      "reference_sql": "SELECT ROUND(SUM(t.amount)) AS received FROM mou_tranches t JOIN mous m ON m.id = t.mou_id JOIN donors d ON d.id = m.donor_id AND d.deleted_at IS NULL WHERE t.fy = 2026 AND t.received = 1 AND m.status <> 'DRAFT'",
+      "expect": {},
+      "uses_tables": ["mou_tranches"],
+      "why": "11 Dec 2026, rule written from the Donor 360 app: money received is read from instalments (mou_tranches) for the year, never from the commitment, and fy 2026 is FY 2026-27."
+    },
+    {
+      "id": "donor-school-supporters-auto",
+      "tags": ["donor", "routing"],
+      "database": "auto",
+      "question": "How many donors support NMMC in FY 2026-27?",
+      "reference_database": "dr_workspace",
+      "reference_sql": "SELECT COUNT(DISTINCT c.donor_id) AS donors FROM commitments c JOIN donors d ON d.id = c.donor_id AND d.deleted_at IS NULL WHERE c.program = 'NMMC' AND c.fy = 2026",
+      "expect": {},
+      "database_expected": "dr_workspace",
+      "uses_tables": ["commitments"],
+      "why": "11 Dec 2026: which donors support a school is a donor relations question (commitments.program), though it names a school and could be taken for a school-data question."
     }
   ]
 }

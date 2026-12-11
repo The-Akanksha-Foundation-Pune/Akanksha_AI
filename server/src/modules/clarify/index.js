@@ -73,6 +73,7 @@ export default {
           'Typical missing details: academic year, assessment round (BOY, MOY, EOY), subject or overall, grade, school or city, and the measure wanted (average score, count, percentage). ' +
           'For a question about assessment scores, the academic year and the subject (one subject, or overall across subjects) both matter; ask for whichever is not given. ' +
           'For assessment scores the rules above also require one question on whether absent students are included; it goes in the same ask_user call. ' +
+          'A question about a donor\'s POC or point of contact that does not say which side is meant is always incomplete: call ask_user first with the one question the rules above give ("Which POC do you mean?": Akanksha side POC, Donor side POC, extra option Both) and run no query before the reply, even though you could look up both. ' +
           `Ask only for what is missing and matters: at most ${MAX_QUESTIONS} questions, each short, each with 2 to ${MAX_OPTIONS} short options, the most likely first. ` +
           'Choices that are values stored in the data (academic year, school, city, grade, subject, assessment round, and anything else that is a column value) must come from the database, never from your memory or the examples above: ' +
           'set options_sql to one SELECT that lists them, for example SELECT DISTINCT academic_year FROM student_attendance_data ORDER BY academic_year DESC. ' +

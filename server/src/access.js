@@ -268,6 +268,9 @@ const LINKED_DATABASES = {
   akanksha_production: ['alumni_connect'],
   alumni_connect: ['akanksha_production'],
   IT_helpdesk: [{ db: 'AFDW', tables: ['historical_employees'] }],
+  // Donor relations records staff by employee code (who looks after a donor, who a task is assigned to); the
+  // names are in the staff list. Without it "Who is the POC for Apple?" could only be answered with a code.
+  dr_workspace: [{ db: 'AFDW', tables: ['historical_employees'] }],
 };
 const linkName = (entry) => (typeof entry === 'string' ? entry : entry.db);
 

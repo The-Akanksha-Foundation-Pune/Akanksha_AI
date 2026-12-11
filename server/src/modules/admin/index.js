@@ -192,6 +192,9 @@ router.post('/scope', requireSuperAdmin, async (req, res) => {
       const schema = await loadSchema(database);
       const known = new Set(schema.tables.map((t) => t.name));
       const list = [...new Set(tables.map(String).filter((t) => known.has(t)))];
+      // An empty list closes every table for everyone and drops the database from the Auto picker. That happened
+      // to dr_workspace on 10 Dec 2026 and donor questions failed until it was noticed.
+      if (!list.length) return res.status(400).json({ error: 'Tick at least one table, or choose all tables. Saving with nothing ticked would close this whole database to everyone.' });
       await appPool().query(
         'INSERT INTO app_settings (setting_key, setting_value, description, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)',
         [key, JSON.stringify(list), `Tables the model may query in ${database}`, req.user.id],
