@@ -52,6 +52,7 @@ function checkRows(answer, expected, { pair = true, tolerance = 0 } = {}) {
 }
 
 const wordRe = (name) => new RegExp(`(^|[^A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9_]|$)`, 'i');
+const tableRe = (name) => new RegExp(`\\b(FROM|JOIN)\\s+(\`?\\w+\`?\\.)?\`?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`?([^A-Za-z0-9_]|$)`, 'i');
 
 // outcome: { answer, queries: [{sql, error}], clarified: bool, database, error }
 export function score(kase, outcome, referenceRows) {
@@ -66,7 +67,9 @@ export function score(kase, outcome, referenceRows) {
   if (kase.expect_no_query) add('no query', sqls.length === 0, `${sqls.length} queries ran`);
   if (kase.no_failed_queries) { const bad = (outcome.queries || []).filter((q) => q.error); add('no failed queries', !bad.length, bad.map((q) => q.error.slice(0, 80)).join(' | ')); }
   for (const t of kase.uses_tables || []) add(`uses ${t}`, sqls.some((s) => wordRe(t).test(s)), 'table never queried');
-  for (const t of kase.avoids_tables || []) add(`avoids ${t}`, !sqls.some((s) => wordRe(t).test(s)), 'table was queried');
+  // Avoided = never read as a table (after FROM or JOIN, with or without a database prefix). A plain word
+  // match would also catch a column of the same name, such as Donor in orgwise_budget.
+  for (const t of kase.avoids_tables || []) add(`avoids ${t}`, !sqls.some((s) => tableRe(t).test(s)), 'table was queried');
   for (const p of kase.includes || []) add(`says /${p}/`, new RegExp(p, 'i').test(answer), 'not found');
   for (const p of kase.excludes || []) add(`never /${p}/`, !new RegExp(p, 'i').test(answer), 'found');
   for (const n of kase.numbers || []) {
