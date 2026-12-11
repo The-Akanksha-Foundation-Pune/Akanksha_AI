@@ -956,7 +956,6 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
             : <div className="model-pill" title={modelId}>{MODEL_LABELS[modelId] || modelId || "Model"}</div>)}
           {chatOpen && <ShareChatButton conversation={active} />}
           <ThemeSwitch />
-          <button type="button" className={`icon-btn gear-btn ${settings ? 'on' : ''}`} onClick={toggleSettings} aria-pressed={!!settings} aria-label="Settings" title={settings ? 'Close settings' : 'Settings: your preferences, theme, groups and account'}><Icon name="gear" /></button>
           <OnlinePeople />
           {tetherUrl && <a className="action-btn tether-back" href={tetherUrl} title="Return to the Tether home page">← Back to Tether</a>}
         </header>

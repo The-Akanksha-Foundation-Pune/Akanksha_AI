@@ -788,10 +788,7 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .shared-view .msg.user .bubble { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
 .shared-choice { font-size: 11.5px; font-weight: 600; color: var(--muted); }
 
-/* Settings behind the gear (userSettings.jsx). The page itself reuses the Admin page's layout classes. */
-.gear-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 7px; flex-shrink: 0; }
-.gear-btn.on { background: var(--accent-soft); color: var(--text); }
-.gear-btn:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+/* Settings (userSettings.jsx) reuses the Admin page's layout classes. */
 .user-links .link-btn.with-icon { display: inline-flex; align-items: center; gap: 4px; }
 .user-links .link-btn.with-icon svg { width: 14px; height: 14px; }
 .settings-page .admin-main > .admin-card { max-width: 760px; }
