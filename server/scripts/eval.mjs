@@ -91,7 +91,8 @@ async function runCase(kase) {
   try {
     const auto = kase.database === 'auto';
     // The Auto picker as the app calls it for an admin (it needs a role for its per-role catalog cache).
-    result.database = auto && !referenceOnly ? (await pickDatabase({ id: null, role: 'admin' }, kase.question)).database : auto ? kase.database_expected : kase.database;
+    // record: false keeps its model call off api_requests, like the rest of the run.
+    result.database = auto && !referenceOnly ? (await pickDatabase({ id: null, role: 'admin' }, kase.question, { record: false })).database : auto ? kase.database_expected : kase.database;
     let reference = null;
     if (kase.reference_sql) {
       const refDb = kase.reference_database || (kase.database === 'auto' ? kase.database_expected : kase.database);

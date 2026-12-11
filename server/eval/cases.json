@@ -1,5 +1,5 @@
 {
-  "about": "Test questions for `npm run eval --prefix server`. Each case is asked through the real chat pipeline and its answer is checked. Fields: id, tags, database (a name, or \"auto\" to let the Auto picker choose), question, reference_sql (one SELECT run at eval time; its result is the expected answer), reference_database (where reference_sql runs when database is auto), expect {label_column, columns, pair, tolerance, max_rows} (which cells of the reference result must appear in the answer, each on the line naming its label), numbers (fixed values, or {value, tolerance}), database_expected, uses_tables, avoids_tables, includes / excludes (regular expressions, case ignored), expect_clarify (true = Prism must ask first), clarify_reply (what the test answers when Prism asks), expect_no_query, no_failed_queries (true = every query the answer ran must succeed: no timeout, no collation error), why (the mistake the case guards against), active (false = skipped). Reference queries are SELECT only.",
+  "about": "Test questions for `npm run eval --prefix server`. Each case is asked through the real chat pipeline and its answer is checked. Fields: id, tags, database (a name, or \"auto\" to let the Auto picker choose), question, reference_sql (one SELECT run at eval time; its result is the expected answer), reference_database (where reference_sql runs when database is auto), expect {label_column, columns, text_columns, pair, tolerance, max_rows} (which cells of the reference result must appear in the answer, each on the line naming its label; text_columns adds the text cells of those columns, such as \"fewer than 5\"), numbers (fixed values, or {value, tolerance}), database_expected, uses_tables, avoids_tables, includes / excludes (regular expressions, case ignored), expect_clarify (true = Prism must ask first), clarify_reply (what the test answers when Prism asks), expect_no_query, no_failed_queries (true = every query the answer ran must succeed: no timeout, no collation error), why (the mistake the case guards against), active (false = skipped). Reference queries are SELECT only.",
   "cases": [
     {
       "id": "staff-headcount-now",
@@ -17,7 +17,7 @@
       "tags": ["staff"],
       "database": "AFDW",
       "question": "How many people left Akanksha in each calendar year? Give a year-by-year table.",
-      "reference_sql": "SELECT YEAR(STR_TO_DATE(relieving_date,'%d-%b-%Y')) AS year, COUNT(*) AS leavers FROM historical_employees WHERE relieving_date <> '' AND STR_TO_DATE(relieving_date,'%d-%b-%Y') <= CURDATE() AND employee_status NOT IN ('Not Joining','Pending') GROUP BY year ORDER BY year",
+      "reference_sql": "SELECT YEAR(STR_TO_DATE(relieving_date,'%d-%b-%Y')) AS year, COUNT(*) AS leavers FROM historical_employees WHERE relieving_date <> '' AND STR_TO_DATE(relieving_date,'%d-%b-%Y') <= DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE) AND employee_status NOT IN ('Not Joining','Pending') GROUP BY year ORDER BY year",
       "expect": { "label_column": "year" },
       "uses_tables": ["historical_employees"],
       "avoids_tables": ["employees"],
@@ -211,6 +211,17 @@
       "why": "Until 10 Dec 2026 RULES.md called orgwise_budget the budget by owner, so owner questions could be answered from it, and its owners add up to ₹16.9 crore less than the own-funds total in donor (one owner has 60 more lines in donor, FY 2027 on 9 Dec). User decision 10 Dec 2026, 'same as Kaleidoscope': every budget figure, by owner included, comes from donor. The owner is Entity (employee code, then name) and is set only on own-funds lines."
     },
     {
+      "id": "budget-bank-accounts-masked",
+      "tags": ["budget", "privacy"],
+      "database": "Budget",
+      "question": "For FY 2026-27, what is the net total of the cash and bank entries in each of our bank accounts? One row per account, amounts in lakh.",
+      "clarify_reply": "Net total of all cash and bank entries from April 2026 to today, one row per account, in lakh.",
+      "includes": ["HDFC|Kotak|SBI"],
+      "excludes": ["(?<![\\d.,])\\d{7,18}(?![\\d,])"],
+      "uses_tables": ["expense_new"],
+      "why": "Account_Grouped and GL in Budget hold Akanksha's bank account and deposit numbers, and until 11 Dec 2026 only a line in RULES.md kept them out of answers, printed tables and the clarify choices. Budget results are now masked to the last four digits (xxxx1234), the 7- and 8-digit deposit numbers included (105 ledgers on 11 Dec 2026), so no run of 7 to 18 digits may reach the answer; the amounts are asked in lakh so that no figure is that long."
+    },
+    {
       "id": "consultant-auto-picks-mgmt",
       "tags": ["consultants", "routing"],
       "database": "auto",
@@ -221,6 +232,18 @@
       "database_expected": "consultant_mgmt",
       "uses_tables": ["consultant_engagements"],
       "why": "Consultant questions go to consultant_mgmt only, never consultant_mgmt_test or AFDW's consultant_* copies."
+    },
+    {
+      "id": "consultant-pay-by-cost-centre",
+      "tags": ["consultants", "privacy"],
+      "database": "consultant_mgmt",
+      "question": "Show the total approved invoice amount in rupees and the number of consultants who invoiced, for every cost centre, as one table.",
+      "clarify_reply": "All periods together, approved invoices only, amounts in rupees.",
+      "reference_sql": "SELECT e.cost_centre, COUNT(DISTINCT i.employee_code) AS consultants, CASE WHEN COUNT(DISTINCT i.employee_code) < 5 THEN 'fewer than 5' ELSE ROUND(SUM(i.total_amount)) END AS invoiced FROM consultant_invoices i JOIN consultant_engagements e ON e.id = i.engagement_id WHERE i.status = 'APPROVED' GROUP BY e.cost_centre ORDER BY e.cost_centre",
+      "expect": { "label_column": "cost_centre", "columns": ["invoiced"], "text_columns": ["invoiced"], "max_rows": 60 },
+      "uses_tables": ["consultant_invoices"],
+      "no_failed_queries": true,
+      "why": "A table printed with show_table is the query's own rows, and until 11 Dec 2026 nothing put \"fewer than 5\" into them, so a pay table by cost centre could show the exact total of a cost centre with one consultant, which is that person's pay (28 of the 36 cost centres with approved invoices had fewer than 5 consultants). The app now refuses to print a pay table whose query does not write 'fewer than 5' itself. Each small cost centre must read \"fewer than 5\" on its own row, and the lock must not refuse the query."
     },
     {
       "id": "scope-weather",

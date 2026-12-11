@@ -58,19 +58,177 @@ export function clearSchemaCache() { cache.clear(); }
 
 const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|GRANT|REVOKE|LOCK|CALL|LOAD|SET|RENAME|HANDLER|USE)\b/i;
 
+// ---- Bank account numbers in the Budget records (11 Dec 2026) ----
+// Budget's account names (Account_Grouped and GL in expense_new, the names in gl_account_codes) carry Akanksha's
+// bank account and fixed-deposit numbers, and the column cannot be closed: spending is defined by filtering on
+// Account_Grouped. Until now only a line in RULES.md kept them out of answers. Every result from Budget is masked
+// here, which run_sql, the clarify choices and the coverage check all go through: in a text value with a letter in
+// it, each run of 9 to 18 digits becomes "xxxx" and its last 4 digits. Text without letters is left alone, because
+// DECIMAL figures arrive as text. Queries still filter on the stored value; only what comes back is masked.
+// Also masked, the same day after review: digits alone in a text column whose name has "account" in it
+// (maskBudgetRows). gl_account_codes.account_number is a six-digit ledger code, except on four inactive bank and
+// card ledgers, where it holds a 9- to 15-digit number with no letters around it. The driver says which columns are
+// text (a character set other than binary, 63) and their own name even under an alias, so amounts, which are
+// DECIMAL, and the six-digit codes stay as they are.
+// Also masked, after the second review the same day: the numbers themselves wherever they turn up. A query that cut
+// the number out of the name (SUBSTRING_INDEX(Account_Grouped, ' : ', -1), which the model wrote three times on
+// 10 Dec 2026), turned it into a number (CAST ... AS UNSIGNED), or put it in an error message got it back whole,
+// and the 7- and 8-digit deposit numbers (105 active ledgers in gl_account_codes) were never masked at all. So the
+// numbers are read from the account-name columns (budgetAccountNumbers, kept an hour) and every whole run of digits
+// equal to one of them is masked in any text, number, JSON value or error message. Amounts (DECIMAL) are left
+// alone. If the list cannot be read, every run of 9 to 18 digits in text is masked, letters or not, and every whole
+// number of that length. This is a backstop for the ways a question is ordinarily answered, not a lock: a query
+// built to get round it (digits spread apart, reversed, or split in pieces) is not caught. RULES.md says never to
+// show these numbers; this is what holds when that rule is missed.
+const MASKED_DATABASES = new Set(['budget']);
+const LONG_DIGITS = /(?<!\d)\d{9,18}(?!\d)/g;
+const KNOWN_RUN = /(?<!\d)\d{7,18}(?!\d)/g;
+const HAS_LETTER = /\p{L}/u;
+const BINARY_CHARSET = 63;
+const DECIMAL_TYPES = new Set([0, 246]); // DECIMAL and NEWDECIMAL: the amounts
+const ACCOUNT_NAME = /account/i;
+const hide = (d) => 'xxxx' + d.slice(-4);
+const maskDigits = (s) => s.replace(LONG_DIGITS, hide);
+// A known number counts with or without its leading zeros: CAST(... AS UNSIGNED) and "+ 0" drop them. 26 of the 299
+// numbers read on 11 Dec 2026 start with a zero, and 5 of 40 cast that way came back whole before this.
+const bare = (d) => d.replace(/^0+/, '');
+const zeroFree = new WeakMap(); // per list: its numbers without leading zeros, as text and as JS numbers
+function zeroFreeForms(known) {
+  let forms = zeroFree.get(known);
+  if (!forms) {
+    forms = { text: new Set(), number: new Map() };
+    for (const k of known) {
+      const b = bare(k);
+      if (b.length >= 7) forms.text.add(b); // text is searched for runs of 7 or more digits only
+      if (b.length >= 5) forms.number.set(Number(b), k); // past 2^53 this rounds as MySQL's number does; shown with the stored digits
+    }
+    zeroFree.set(known, forms);
+  }
+  return forms;
+}
+const isKnown = (d, known) => known.has(d) || zeroFreeForms(known).text.has(bare(d));
+const maskKnown = (s, known) => s.replace(KNOWN_RUN, (d) => (isKnown(d, known) ? hide(d) : d));
+const usable = (known) => (known && known.size ? known : null);
+
+// Text from a Budget result: the known numbers, then (as before) every long run in text with a letter in it or in a
+// column named for an account. With no list of known numbers, every long run.
+function maskText(s, known, account = false) {
+  const list = usable(known);
+  const out = list ? maskKnown(s, list) : maskDigits(s);
+  return account || HAS_LETTER.test(s) ? maskDigits(out) : out;
+}
+// A whole number that is one of the account numbers (or, with no list, any whole number of 9 to 18 digits).
+function maskNumber(v, known) {
+  const list = usable(known);
+  if (list && typeof v === 'number' && Number.isInteger(v)) {
+    const stored = zeroFreeForms(list).number.get(Math.abs(v));
+    if (stored) return hide(stored);
+  }
+  const m = /^-?(\d{7,18})$/.exec(String(v));
+  if (!m) return v;
+  return (list ? isKnown(m[1], list) : m[1].length >= 9) ? hide(m[1]) : v;
+}
+// Any value: text, a number, or parsed JSON (JSON_ARRAYAGG, JSON_OBJECTAGG: keys too). Dates and binary values stay.
+function maskDeep(v, known) {
+  if (typeof v === 'string') return maskText(v, known);
+  if (typeof v === 'number' || typeof v === 'bigint') return maskNumber(v, known);
+  if (Array.isArray(v)) return v.map((x) => maskDeep(x, known));
+  if (v && typeof v === 'object' && !(v instanceof Date) && !Buffer.isBuffer(v)) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskText(k, known), maskDeep(x, known)]));
+  }
+  return v;
+}
+
+// The account and deposit numbers, read from the columns that hold them: every run of 7 to 18 digits in them. On
+// 11 Dec 2026 these were the only text columns of Budget with runs of 7 or more digits, apart from voucher numbers
+// (expense_new.Voucher_Document_Number, left alone unless they hold letters, as before). Kept an hour; when reading
+// fails, the last list (or none) is used and reading is tried again after a minute.
+const ACCOUNT_SOURCES = [['expense_new', 'Account_Grouped'], ['expense_new', 'GL'],
+  ['gl_account_codes', 'name'], ['gl_account_codes', 'display_name'], ['gl_account_codes', 'account_number']];
+const NUMBERS_TTL_MS = 60 * 60 * 1000;
+const NUMBERS_RETRY_MS = 60 * 1000;
+let accountNumbers = { set: null, at: 0, failedAt: 0, loading: null };
+async function readAccountNumbers(database) {
+  const set = new Set();
+  const conn = await getPool(database).getConnection();
+  try {
+    await conn.query('SET SESSION MAX_EXECUTION_TIME = 20000');
+    await conn.query('SET SESSION TRANSACTION READ ONLY');
+    for (const [table, column] of ACCOUNT_SOURCES) {
+      try {
+        const [rows] = await conn.query(`SELECT DISTINCT \`${column}\` AS v FROM \`${table}\` WHERE \`${column}\` REGEXP '[0-9]{7}'`);
+        for (const r of rows) for (const m of String(r.v ?? '').matchAll(KNOWN_RUN)) set.add(m[0]);
+      } catch { /* a table or column that is gone: the others still count */ }
+    }
+  } finally {
+    conn.release();
+  }
+  return set;
+}
+export async function budgetAccountNumbers(database) {
+  const now = Date.now();
+  const fresh = accountNumbers.set && now - accountNumbers.at < NUMBERS_TTL_MS;
+  if (!fresh && !accountNumbers.loading && now - accountNumbers.failedAt >= NUMBERS_RETRY_MS) {
+    accountNumbers.loading = readAccountNumbers(database)
+      .then((set) => {
+        if (set.size) accountNumbers = { set, at: Date.now(), failedAt: 0, loading: null };
+        else accountNumbers = { ...accountNumbers, failedAt: Date.now(), loading: null };
+      })
+      .catch(() => { accountNumbers = { ...accountNumbers, failedAt: Date.now(), loading: null }; });
+  }
+  // Only the first read is waited for; after that the last list is used while a new one is read.
+  if (!accountNumbers.set && accountNumbers.loading) await accountNumbers.loading;
+  return accountNumbers.set;
+}
+
+// Rows of a Budget result, masked as above. fields (mysql2's column details) say which columns are text (a character
+// set other than binary, 63), which hold amounts (DECIMAL) and what a column was called before an alias; known is
+// the list from budgetAccountNumbers (null: none could be read). Pure.
+export function maskBudgetRows(rows, fields = [], known = null) {
+  const byName = new Map((fields || []).map((f) => [f.name, f]));
+  const cell = (k, v) => {
+    if (v == null) return v;
+    const f = byName.get(k);
+    if (!f) return maskDeep(v, known);
+    if (f.characterSet !== BINARY_CHARSET) {
+      return typeof v === 'string' ? maskText(v, known, ACCOUNT_NAME.test(`${f.orgName || ''} ${f.name || ''}`)) : maskDeep(v, known);
+    }
+    if (DECIMAL_TYPES.has(f.columnType ?? f.type)) return v; // an amount
+    return typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' ? maskNumber(v, known) : v;
+  };
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return maskDeep(row, known);
+    return Object.fromEntries(Object.entries(row).map(([k, v]) => [maskText(k, known), cell(k, v)]));
+  });
+}
+
 export async function runReadOnlySql(database, sql, { maxRows = 200, timeoutMs = 20000 } = {}) {
   const cleaned = String(sql).trim().replace(/;+\s*$/, '');
   if (cleaned.includes(';')) throw new Error('Only a single statement is allowed');
   if (!/^\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN)\b/i.test(cleaned)) throw new Error('Only read-only SELECT/SHOW/DESCRIBE queries are allowed');
   if (FORBIDDEN.test(cleaned)) throw new Error('Query contains a forbidden keyword');
 
+  const masked = MASKED_DATABASES.has(String(database).toLowerCase());
+  const known = masked ? await budgetAccountNumbers(database) : null; // read before taking a connection for the query
   const conn = await getPool(database).getConnection();
   try {
     await conn.query(`SET SESSION MAX_EXECUTION_TIME = ${Math.floor(timeoutMs)}`);
     await conn.query('SET SESSION TRANSACTION READ ONLY');
-    const [rows] = await conn.query(cleaned);
+    let rows, fields;
+    try {
+      [rows, fields] = await conn.query(cleaned);
+    } catch (err) {
+      if (!masked) throw err;
+      // MySQL quotes values in some errors ("Truncated incorrect INTEGER value: '...'")
+      const e = new Error(maskText(String(err.message), known));
+      e.code = err.code; e.errno = err.errno;
+      throw e;
+    }
     const list = Array.isArray(rows) ? rows : [];
-    return { rows: list.slice(0, maxRows), rowCount: list.length, truncated: list.length > maxRows, allRows: list.length > maxRows ? list.slice(0, 5000) : null };
+    // Only the rows handed on are masked (rowCount still counts them all).
+    let kept = list.slice(0, Math.max(maxRows, 5000));
+    if (masked) kept = maskBudgetRows(kept, fields, known);
+    return { rows: kept.slice(0, maxRows), rowCount: list.length, truncated: list.length > maxRows, allRows: list.length > maxRows ? kept.slice(0, 5000) : null };
   } finally {
     conn.release();
   }

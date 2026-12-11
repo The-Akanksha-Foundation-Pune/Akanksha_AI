@@ -3,7 +3,7 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, groupedColumnsIn, smallGroupGuardMissing, blankStrings, hasSqlComment } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { dbLabel } from '../../dbLabels.js';
 import { financeProjects, scopeFinanceSql } from '../../financeAccess.js';
@@ -33,6 +33,7 @@ const SYSTEM_DBS = ['information_schema', 'performance_schema', 'mysql', 'sys'];
 // Figures that may be given for groups but not for one person (access.js, groupedOnly). See the note there on
 // what this does and does not guarantee.
 const AGG_RE = /\b(SUM|AVG|MIN|MAX|COUNT|STD|STDDEV|STDDEV_POP|STDDEV_SAMP|VARIANCE|VAR_POP|VAR_SAMP)\s*$/i;
+// The aggregate whose brackets enclose position `at` (its name, e.g. 'SUM'), or null when there is none.
 function insideAggregate(sql, at) {
   let depth = 0;
   for (let i = at - 1; i >= 0; i--) {
@@ -40,17 +41,24 @@ function insideAggregate(sql, at) {
     if (ch === ')') depth++;
     else if (ch === '(') {
       if (depth > 0) depth--;
-      else if (AGG_RE.test(sql.slice(0, i))) return true; // an enclosing bracket that belongs to an aggregate
+      else {
+        const m = AGG_RE.exec(sql.slice(0, i)); // an enclosing bracket that belongs to an aggregate
+        if (m) return m[1].toUpperCase();
+      }
     }
   }
-  return false;
+  return null;
 }
-function enforceGroupedOnly(rule, sql) {
+function enforceGroupedOnly(rule, written) {
   const word = (w) => new RegExp(`(?<![${ID}])${esc(w)}(?![${ID}])`, 'gi');
-  const hits = rule.columns.flatMap((c) => [...sql.matchAll(word(c))].map((m) => ({ c, at: m.index })));
+  // Words and brackets inside strings count for nothing (a ')' in a string used to end an aggregate early).
+  const sql = blankStrings(written);
+  const hits = groupedColumnsIn(rule, sql);
   if (!hits.length) return;
   const refuse = (why) => { throw new Error(`Prism gives ${rule.what} only as totals or averages across a group, never for one person. ${why} If the question is about one person's amount, do not try another way: tell the person Prism does not give this out.`); };
   for (const h of hits) if (!insideAggregate(sql, h.at)) refuse(`Use ${h.c} only inside SUM, AVG, MIN, MAX or COUNT (to filter on it, use a CASE inside the aggregate or HAVING).`);
+  // SUM(amount) OVER (...) gives a figure on every row, which is one invoice or one rate (review, 11 Dec 2026).
+  if (/\bOVER\b/i.test(sql)) refuse('Window functions (OVER) cannot be used with these amounts.');
   // Counting how many people or rows a group holds gives nothing away, and the "fewer than 5" rule needs it.
   const counted = sql.replace(new RegExp(`\\bCOUNT\\s*\\(\\s*DISTINCT\\s+[${ID}.\`]+\\s*\\)`, 'gi'), ' ');
   for (const p of rule.people) if (word(p).test(counted)) refuse(`A query that reads these amounts cannot also use ${p}.`);
@@ -59,8 +67,42 @@ function enforceGroupedOnly(rule, sql) {
   for (const k of rule.ids) if (word(k).test(joinsRemoved)) refuse(`A query that reads these amounts can use ${k} only to join two tables (a.${k} = b.id), not to select, filter or group.`);
 }
 
+// What run_sql tells the model instead of printing a table (show_table) whose query reads grouped-only figures
+// without turning small groups into 'fewer than 5' itself (access.js, smallGroupGuardMissing); null when the table
+// may be printed. Checks the chat's database and those linked to it, like enforceVisibility. The example keeps the
+// table prefix the query gave the amount (i.total_amount): each table with these amounts has its own employee_code,
+// and so does consultant_engagements, so a bare employee_code fails as ambiguous in a join.
+const PREFIX_RE = /(?:`([^`]+)`|([A-Za-z0-9_$]+))\s*\.\s*`?$/;
+async function unprintedTableNote(ctx, sql) {
+  for (const db of [ctx.database, ...(await linkedDatabases(ctx.user, ctx.database))]) {
+    const miss = smallGroupGuardMissing(db, sql);
+    if (!miss) continue;
+    const { unit, counter } = miss.rule;
+    const plain = blankStrings(sql);
+    const agg = insideAggregate(plain, miss.at);
+    const p = PREFIX_RE.exec(sql.slice(0, miss.at));
+    const prefix = p ? `${p[1] || p[2]}.` : '';
+    const figure = `ROUND(${agg && agg !== 'COUNT' ? agg : 'SUM'}(${prefix}${miss.column}))`;
+    const guard = `CASE WHEN COUNT(DISTINCT ${prefix}${counter}) < 5 THEN 'fewer than 5' ELSE ${figure} END`;
+    const after = `Run the query again that way (and show_table) to print it, and do not quote figures from this result: it still shows the small groups.`;
+    if (miss.conditional) {
+      return `This table was not printed. It takes ${miss.column} over part of each group inside the aggregate (SUM(CASE WHEN …), SUM(IF(…)), a column per month or status), and that part can hold fewer than 5 ${unit} even when the whole group holds more. ` +
+        `Put the condition in WHERE instead, or write the table long: one row per group and month (or status), GROUP BY both, with each figure as ${guard}. ${after}`;
+    }
+    // With no prefix to copy, a join still needs one: several of these tables have their own employee_code.
+    const joined = !prefix && /\bJOIN\b|\bFROM\s+(?:(?!\b(?:WHERE|GROUP|HAVING|ORDER|LIMIT|UNION)\b)[^()])*?,/i.test(plain);
+    return `This table was not printed. The app prints a table exactly as the query returns it, so a table of these amounts by group must replace every group of fewer than 5 ${unit} inside the query itself, for example ${guard}. ` +
+      (joined ? `In a join, prefix ${counter} and the amount with the alias of the table the amount comes from, for example i.${counter} and i.${miss.column}. ` : '') +
+      `Every use of these amounts in the query, HAVING and ORDER BY included, must sit inside such a CASE; to sort by the figure, write ORDER BY <its column name> + 0 DESC (the groups shown as 'fewer than 5' then sort last). ${after}`;
+  }
+  return null;
+}
+
 async function enforceVisibility(ctx, sql) {
   sql = String(sql);
+  // Before anything else: a comment between a database's name and the dot hid it from the checks below, and MySQL
+  // runs /*! ... */ as SQL (access.js, hasSqlComment).
+  if (hasSqlComment(sql)) throw new Error('Write the query without comments (/* */, -- or #)');
   const linked = await linkedDatabases(ctx.user, ctx.database);
   const usable = new Map([ctx.database, ...linked].map((d) => [d.toLowerCase(), d]));
   const qualified = new Map(); // database -> table names written as database.table
@@ -102,14 +144,15 @@ async function enforceVisibility(ctx, sql) {
     }
     const grouped = groupedOnly(db);
     if (grouped) enforceGroupedOnly(grouped, sql);
-    // SELECT * would return the hidden columns without naming them.
+    const schema = await loadSchema(db);
+    // SELECT * would return the hidden columns, or one person's pay, without naming them (pay: review, 11 Dec 2026).
     if (star) {
-      for (const t of new Set([...hidden].map((k) => k.split('.')[0]))) {
+      const paid = grouped ? schema.tables.filter((t) => t.columns.some((c) => grouped.columns.includes(c.name.toLowerCase()))).map((t) => t.name.toLowerCase()) : [];
+      for (const t of new Set([...hidden].map((k) => k.split('.')[0]).concat(paid))) {
         if (new RegExp(`(?<![${ID}])${esc(t)}(?![${ID}])`, 'i').test(sql)) throw new Error(`SELECT * is not available on ${t}: name the columns you need from the schema`);
       }
     }
     // Private tables are matched after a comma too, not only after FROM and JOIN.
-    const schema = await loadSchema(db);
     for (const t of privateTables(db, schema.tables.map((x) => x.name))) {
       if (new RegExp(`(?:\\bFROM\\b|\\bJOIN\\b|,)\\s*\\(?\\s*(?:\`?[${ID}]+\`?\\s*\\.\\s*)?\`?${esc(t)}\`?(?![${ID}])`, 'i').test(sql)) throw new Error(`Table ${t} holds private information and cannot be queried. Tell the person Prism does not give this out.`);
     }
@@ -244,7 +287,7 @@ export async function guardedQuery(ctx, sql, { maxRows = 20, timeoutMs = 8000, l
   return result;
 }
 
-export { tablesIn, enforceVisibility };
+export { tablesIn, enforceVisibility, enforceGroupedOnly, unprintedTableNote };
 
 export default {
   name: 'sql',
@@ -348,17 +391,26 @@ export default {
             : error,
           );
         }
-        // show_table: queue the full result for the user and give the model only a preview plus totals.
+        // show_table: queue the full result for the user and give the model only a preview plus totals. A pay table
+        // whose query does not hide small groups itself is not queued; the model gets the preview and a note instead
+        // (11 Dec 2026).
         let content = renderResult(result, result.allRows);
+        // Pay figures by group whose query does not hide small groups itself (access.js, smallGroupGuardMissing) are
+        // neither printed as a table nor drawn as a chart (11 Dec 2026).
+        const chartsOn = (await getSetting('charts.enabled', '0')) === '1';
+        const unprinted = (input?.show_table === true && result.rowCount > 0) || chartsOn ? await unprintedTableNote(ctx, sql) : null;
         if (input?.show_table === true && result.rowCount > 0) {
           const cap = await getNumberSetting('table.max_rows', 1000);
           const all = result.allRows || result.rows;
-          (ctx.tables ||= []).push(renderMarkdownTable(all.slice(0, cap), { title: input.table_title, total: result.rowCount }));
           if (result.rowCount > PREVIEW_ROWS) content = renderResult({ ...result, rows: result.rows.slice(0, PREVIEW_ROWS), truncated: true }, all);
-          content += `\n\n[The ${Math.min(result.rowCount, cap)} rows of this result will be printed for the user as a table directly below your answer. Do not retype them. Write a short lead-in and observations only.]`;
+          if (unprinted) content += `\n\n[${unprinted}]`;
+          else {
+            (ctx.tables ||= []).push(renderMarkdownTable(all.slice(0, cap), { title: input.table_title, total: result.rowCount }));
+            content += `\n\n[The ${Math.min(result.rowCount, cap)} rows of this result will be printed for the user as a table directly below your answer. Do not retype them. Write a short lead-in and observations only.]`;
+          }
         }
         // Charts (and the map, which is a chart of schools) are drawn only when the admin setting is on.
-        const chart = (await getSetting('charts.enabled', '0')) === '1' ? suggestChart(result.rows) : null;
+        const chart = chartsOn && !unprinted ? suggestChart(result.rows) : null;
         const map = chart ? await suggestMap(chart).catch(() => null) : null;
         if (chart) {
           // kept with the answer (message_extras) so a reopened chat still shows them; the last two are enough

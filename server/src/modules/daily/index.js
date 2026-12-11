@@ -17,30 +17,36 @@ import { canUseDatabase, allowedTableSet } from '../../access.js';
 
 const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
 
+// Each probe's sql(today) counts from `today`, the Indian date its fact is filed under, given as DATE('YYYY-MM-DD').
+// Never CURDATE() or NOW() in a probe: every connection runs on UTC (db.js), and at 00:05 IST the UTC date is
+// still yesterday. Until 11 Dec 2026 the probes used CURDATE(), so on the 1st of each month the visits line
+// called the whole of last month "so far this month", and the gaps and ticket ages were a day behind what Prism
+// answered later that day.
 const PROBES = [
   {
     key: 'it_visit_gap', database: 'tether_forms', tables: ['it_visit_submissions'],
     // school names as written on the visit forms; test rows and the office left out (RULES.md, Visits)
-    sql: `SELECT COUNT(*) AS n, MAX(d) AS worst FROM (
-            SELECT school_name, DATEDIFF(CURDATE(), MAX(visit_date)) AS d FROM it_visit_submissions
+    sql: (today) => `SELECT COUNT(*) AS n, MAX(d) AS worst FROM (
+            SELECT school_name, DATEDIFF(${today}, MAX(visit_date)) AS d FROM it_visit_submissions
              WHERE school_name NOT LIKE '%TEST%' AND school_name <> 'Central Office' GROUP BY school_name HAVING d > 30) x`,
     say: (r) => (Number(r.n) > 0 ? `${plural(r.n, 'school has', 'schools have')} had no IT visit for more than 30 days, going by the school names on the visit forms. The longest gap is ${r.worst} days.` : null),
     question: 'Which schools have had no IT visit in the last 30 days, and when was each one last visited?',
   },
   {
     key: 'it_visits_month', database: 'tether_forms', tables: ['it_visit_submissions'],
-    sql: `SELECT SUM(visit_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS this_month,
-                 SUM(visit_date >= DATE_FORMAT(CURDATE() - INTERVAL 1 MONTH, '%Y-%m-01') AND visit_date < DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS last_month,
-                 COUNT(DISTINCT CASE WHEN visit_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') THEN school_name END) AS schools
+    sql: (today) => `SELECT SUM(visit_date >= DATE_FORMAT(${today}, '%Y-%m-01')) AS this_month,
+                 SUM(visit_date >= DATE_FORMAT(${today} - INTERVAL 1 MONTH, '%Y-%m-01') AND visit_date < DATE_FORMAT(${today}, '%Y-%m-01')) AS last_month,
+                 COUNT(DISTINCT CASE WHEN visit_date >= DATE_FORMAT(${today}, '%Y-%m-01') THEN school_name END) AS schools
             FROM it_visit_submissions WHERE school_name NOT LIKE '%TEST%'`,
     say: (r) => (Number(r.this_month) > 0 ? `The technology team has recorded ${plural(r.this_month, 'school visit', 'school visits')} so far this month, across ${plural(r.schools, 'place', 'places')}. Last month there were ${r.last_month}.` : null),
     question: 'How many IT visits were recorded each month this year, and which schools were visited most?',
   },
   {
     key: 'staff_moves', database: 'AFDW', tables: ['historical_employees'],
-    // RULES.md, Employees: historical_employees only; never-joined statuses left out; relieving_date is text
-    sql: `SELECT SUM(date_of_joining >= DATE_FORMAT(CURDATE() - INTERVAL 30 DAY, '%Y-%m-%d')) AS joined,
-                 SUM(STR_TO_DATE(relieving_date, '%d-%b-%Y') BETWEEN CURDATE() - INTERVAL 30 DAY AND CURDATE()) AS left_n
+    // RULES.md, Employees: historical_employees only; never-joined statuses left out; relieving_date is text.
+    // Joiners have no upper date: on 11 Dec 2026 no row of any status had a joining date after that day.
+    sql: (today) => `SELECT SUM(date_of_joining >= DATE_FORMAT(${today} - INTERVAL 30 DAY, '%Y-%m-%d')) AS joined,
+                 SUM(STR_TO_DATE(relieving_date, '%d-%b-%Y') BETWEEN ${today} - INTERVAL 30 DAY AND ${today}) AS left_n
             FROM historical_employees WHERE employee_status NOT IN ('Not Joining', 'Pending')`,
     say: (r) => (Number(r.joined) + Number(r.left_n) > 0 ? `In the last 30 days ${plural(Number(r.joined), 'person has', 'people have')} joined the staff and ${plural(Number(r.left_n), 'has', 'have')} left.` : null),
     question: 'Who joined and who left the staff in the last 30 days, by department?',
@@ -48,7 +54,7 @@ const PROBES = [
   {
     key: 'raz_ready', database: 'AFDW', tables: ['raz_assessment_data'],
     // the largest round of the latest academic year; absent children left out (RULES.md, RAZ)
-    sql: `SELECT r.assessment_type AS round_name, COUNT(*) AS assessed,
+    sql: () => `SELECT r.assessment_type AS round_name, COUNT(*) AS assessed,
                  SUM(r.verdict IN ('Advance Student 1 Level', 'Raise a level, Assess again')) AS ready
             FROM raz_assessment_data r
             JOIN (SELECT academic_year, assessment_type FROM raz_assessment_data
@@ -63,7 +69,7 @@ const PROBES = [
   },
   {
     key: 'helpdesk_open', database: 'IT_helpdesk', tables: ['tickets'],
-    sql: `SELECT COUNT(*) AS open_n, MAX(DATEDIFF(CURDATE(), created_at)) AS oldest FROM tickets WHERE status NOT IN ('resolved', 'closed')`,
+    sql: (today) => `SELECT COUNT(*) AS open_n, MAX(DATEDIFF(${today}, created_at)) AS oldest FROM tickets WHERE status NOT IN ('resolved', 'closed')`,
     say: (r) => (Number(r.open_n) > 0 ? `${plural(r.open_n, 'IT helpdesk ticket is', 'IT helpdesk tickets are')} open right now. The oldest was raised ${plural(r.oldest, 'day', 'days')} ago.` : null),
     question: 'How many helpdesk tickets are open right now, by school, and which have been open longest?',
   },
@@ -77,11 +83,14 @@ export async function findFacts() {
   if (running) return { skipped: true };
   running = true;
   const day = istDate();
+  // The probes count from the same Indian day the facts are filed under. `day` is made by istDate() as
+  // YYYY-MM-DD, never from a request, so it can go into the SQL text (runReadOnlySql takes no parameters).
+  const today = `DATE('${day}')`;
   let written = 0;
   try {
     for (const p of PROBES) {
       try {
-        const r = await runReadOnlySql(p.database, p.sql, { maxRows: 1, timeoutMs: 15000 });
+        const r = await runReadOnlySql(p.database, p.sql(today), { maxRows: 1, timeoutMs: 15000 });
         const headline = r.rows[0] ? p.say(r.rows[0]) : null;
         if (!headline) continue;
         const done = await appWrite(

@@ -14,10 +14,63 @@ const untraced = freeChecks({ answer: 'There are 1,250 staff.', queries: [{ sql:
 assert.deepEqual(kinds(untraced), ['untraced_figures']);
 assert.equal(untraced.issues.some(isHard), false);
 
-// RAZ comprehension averaged with the placeholder zeros; and done right.
+// RAZ comprehension averaged with the placeholder zeros; and done right. The filter counts only where it applies
+// to the average: in the AVG, in the WHERE of the SELECT that averages, or in what that SELECT reads from.
 const sqlKinds = (sql) => kinds(freeChecks({ answer: 'x', database: 'AFDW', queries: [{ sql }], reruns: [] }));
-assert.ok(sqlKinds('SELECT grade, AVG(comprehension_score) FROM raz_assessment_data GROUP BY grade').includes('rule_raz_comprehension'));
-assert.ok(!sqlKinds('SELECT grade, AVG(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END) FROM raz_assessment_data GROUP BY grade').includes('rule_raz_comprehension'));
+const razZeros = (sql) => sqlKinds(sql).includes('rule_raz_comprehension');
+assert.ok(razZeros('SELECT grade, AVG(comprehension_score) FROM raz_assessment_data GROUP BY grade')); // plain, no filter
+assert.ok(!razZeros('SELECT grade, AVG(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END) FROM raz_assessment_data GROUP BY grade'));
+assert.ok(!razZeros("SELECT grade, COUNT(*) AS assessed, ROUND(AVG(comprehension_score), 1) FROM raz_assessment_data WHERE academic_year = '2026-2027' AND comprehension IS NOT NULL GROUP BY grade"));
+// The halfway mistake: the assessed children counted, every child averaged.
+assert.ok(razZeros("SELECT grade, SUM(CASE WHEN comprehension IS NOT NULL THEN 1 ELSE 0 END) AS assessed, ROUND(AVG(comprehension_score), 1) FROM raz_assessment_data WHERE academic_year = '2026-2027' GROUP BY grade"));
+assert.ok(razZeros('SELECT r.grade, COUNT(CASE WHEN r.comprehension IS NOT NULL THEN 1 END) AS assessed, AVG(r.comprehension_score) FROM raz_assessment_data r GROUP BY r.grade'));
+assert.ok(razZeros('SELECT division, AVG(comprehension_score) FROM raz_assessment_data GROUP BY division HAVING SUM(comprehension IS NOT NULL) >= 5'));
+assert.ok(razZeros('SELECT grade, (SELECT COUNT(*) FROM raz_assessment_data x WHERE x.grade = r.grade AND x.comprehension IS NOT NULL) AS assessed, AVG(comprehension_score) FROM raz_assessment_data r GROUP BY grade'));
+// A comment or a quoted text is not a filter.
+assert.ok(razZeros('SELECT AVG(comprehension_score) FROM raz_assessment_data -- comprehension IS NOT NULL'));
+assert.ok(razZeros("SELECT AVG(comprehension_score) FROM raz_assessment_data WHERE note <> 'comprehension IS NOT NULL'"));
+// Filtered rows read from a WITH table or a subquery, a filter in a JOIN's ON, quoted names: right.
+assert.ok(!razZeros('WITH assessed AS (SELECT grade, comprehension_score FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT grade, AVG(comprehension_score) FROM assessed GROUP BY grade'));
+assert.ok(!razZeros('SELECT grade, AVG(comprehension_score) FROM (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL) t GROUP BY grade'));
+assert.ok(!razZeros('SELECT s.name, AVG(r.comprehension_score) FROM schools s JOIN raz_assessment_data r ON r.school_id = s.id AND r.comprehension IS NOT NULL GROUP BY s.name'));
+assert.ok(!razZeros('SELECT r.grade, AVG(`r`.`comprehension_score`) FROM `raz_assessment_data` `r` WHERE `r`.`comprehension` IS NOT NULL GROUP BY r.grade'));
+// A WITH table that is not filtered, next to one that is, still counts every child.
+assert.ok(razZeros('WITH n AS (SELECT grade, COUNT(*) c FROM raz_assessment_data WHERE comprehension IS NOT NULL GROUP BY grade), a AS (SELECT grade, AVG(comprehension_score) s FROM raz_assessment_data GROUP BY grade) SELECT * FROM n JOIN a USING (grade)'));
+// The halfway mistake written as a join: a filtered count beside rows read straight from the table, which are
+// averaged with their zeros. As a joined subquery, a WITH table, LEFT JOIN ... USING, a comma join, and an outer
+// AVG over an unfiltered WITH table joined to a filtered one.
+const COUNTED = '(SELECT grade, COUNT(*) assessed FROM raz_assessment_data WHERE comprehension IS NOT NULL GROUP BY grade)';
+assert.ok(razZeros(`SELECT r.grade, t.assessed, AVG(r.comprehension_score) FROM raz_assessment_data r JOIN ${COUNTED} t ON t.grade = r.grade GROUP BY r.grade, t.assessed`));
+assert.ok(razZeros(`WITH t AS ${COUNTED} SELECT r.grade, t.assessed, AVG(r.comprehension_score) FROM raz_assessment_data r JOIN t ON t.grade = r.grade GROUP BY r.grade, t.assessed`));
+assert.ok(razZeros(`SELECT grade, t.assessed, AVG(r.comprehension_score) FROM raz_assessment_data r LEFT JOIN ${COUNTED} t USING (grade) GROUP BY grade, t.assessed`));
+assert.ok(razZeros('SELECT r.grade, AVG(r.comprehension_score) FROM raz_assessment_data r, (SELECT COUNT(*) n FROM raz_assessment_data WHERE comprehension IS NOT NULL) t GROUP BY r.grade'));
+assert.ok(razZeros(`WITH n AS ${COUNTED}, a AS (SELECT grade, comprehension_score FROM raz_assessment_data) SELECT grade, n.assessed, AVG(a.comprehension_score) FROM n JOIN a USING (grade) GROUP BY grade, n.assessed`));
+// A filter inside IN (...) picks children, not rows: their unassessed rows are still averaged.
+assert.ok(razZeros('SELECT grade, AVG(comprehension_score) FROM raz_assessment_data WHERE student_id IN (SELECT student_id FROM raz_assessment_data WHERE comprehension IS NOT NULL) GROUP BY grade'));
+// Right: the averaged WITH table filtered too; the filter inside brackets in the WHERE; a NULL test written another way.
+assert.ok(!razZeros(`WITH n AS ${COUNTED}, a AS (SELECT grade, comprehension_score FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT grade, n.assessed, AVG(a.comprehension_score) FROM n JOIN a USING (grade) GROUP BY grade, n.assessed`));
+assert.ok(!razZeros("SELECT grade, AVG(comprehension_score) FROM raz_assessment_data WHERE (academic_year = '2026-2027' AND comprehension IS NOT NULL) GROUP BY grade"));
+assert.ok(!razZeros('SELECT grade, AVG(CASE WHEN comprehension IS NULL THEN NULL ELSE comprehension_score END) FROM raz_assessment_data GROUP BY grade'));
+assert.ok(!razZeros('SELECT grade, AVG(IF(ISNULL(r.comprehension), NULL, r.comprehension_score)) FROM raz_assessment_data r GROUP BY grade'));
+// Review, 11 Dec 2026: NULL turned into 0 inside the AVG still averages the zeros; the score under another name
+// (7 of 51 real queries renamed it) is still the score; a filtered source joined with STRAIGHT_JOIN, or read as r.*
+// beside other columns, still counts.
+assert.ok(razZeros('SELECT grade, AVG(CASE WHEN comprehension IS NULL THEN 0 ELSE comprehension_score END) FROM raz_assessment_data GROUP BY grade'));
+assert.ok(razZeros('SELECT grade, AVG(IF(ISNULL(comprehension), 0, comprehension_score)) FROM raz_assessment_data GROUP BY grade'));
+assert.ok(!razZeros('SELECT grade, AVG(IF(comprehension IS NULL, NULL, comprehension_score)) FROM raz_assessment_data GROUP BY grade'));
+assert.ok(razZeros("WITH a AS (SELECT grade, comprehension_score cs FROM raz_assessment_data WHERE attendance = 'P') SELECT grade, AVG(cs) FROM a GROUP BY grade"));
+assert.ok(razZeros('SELECT grade, AVG(t.score) FROM (SELECT grade, comprehension_score AS score FROM raz_assessment_data) t GROUP BY grade'));
+assert.ok(!razZeros('WITH a AS (SELECT grade, comprehension_score cs FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT grade, AVG(cs) FROM a GROUP BY grade'));
+assert.ok(!razZeros('SELECT grade, AVG(t.score) FROM (SELECT grade, comprehension_score AS score FROM raz_assessment_data WHERE comprehension IS NOT NULL) t GROUP BY grade'));
+assert.ok(!razZeros('WITH a AS (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT s.city, AVG(a.comprehension_score) FROM schools s STRAIGHT_JOIN a ON a.school_id = s.id GROUP BY s.city'));
+assert.ok(!razZeros('SELECT t.city, AVG(t.comprehension_score) FROM (SELECT s.city, r.* FROM schools s JOIN raz_assessment_data r ON r.school_id = s.id WHERE r.comprehension IS NOT NULL) t GROUP BY t.city'));
+assert.ok(!razZeros('SELECT grade, COUNT(*) FROM raz_assessment_data WHERE comprehension_score > 50 GROUP BY grade')); // no average
+// A query with many WITH tables that each read two earlier ones (every path followed, about 75,000 of them) is read
+// in bounded time: judged or not, it must not hang the night's run.
+const chain = Array.from({ length: 24 }, (_, i) => `c${i} AS (SELECT * FROM ${i > 1 ? `c${i - 1} JOIN c${i - 2} USING (grade)` : i ? 'c0' : 'raz_assessment_data WHERE comprehension IS NOT NULL'})`);
+const t0 = Date.now();
+razZeros(`WITH ${chain.join(', ')} SELECT AVG(comprehension_score) FROM c23 JOIN c22 USING (grade)`);
+assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
 
 // Staff from the wrong table; historical_employees is fine. Text dates.
 assert.ok(sqlKinds('SELECT COUNT(*) FROM employees WHERE status = 1').includes('rule_staff_table'));
@@ -25,8 +78,11 @@ assert.ok(!sqlKinds('SELECT COUNT(*) FROM historical_employees').includes('rule_
 assert.ok(sqlKinds('SELECT MAX(relieving_date) FROM historical_employees').includes('rule_text_dates'));
 assert.ok(!sqlKinds("SELECT MAX(STR_TO_DATE(relieving_date, '%d-%b-%Y')) FROM historical_employees").includes('rule_text_dates'));
 
-// Visits asked in a helpdesk chat, even with no query.
-assert.ok(kinds(freeChecks({ answer: 'x', question: 'Which schools had no IT visit?', database: 'IT_helpdesk' })).includes('rule_visits_helpdesk'));
+// Visits asked in a helpdesk chat: answered with queries on the tickets is flagged; declining, or asking for a new
+// chat, with no query is what RULES.md asks for, so it is not.
+const visit = { question: 'Which schools had no IT visit last month?', database: 'IT_helpdesk' };
+assert.ok(kinds(freeChecks({ ...visit, answer: 'x', queries: [{ sql: 'SELECT school_acronym, COUNT(*) FROM tickets GROUP BY school_acronym' }], reruns: [] })).includes('rule_visits_helpdesk'));
+assert.deepEqual(kinds(freeChecks({ ...visit, answer: 'IT visits are kept in the visit forms, not with the helpdesk tickets. Please ask this again in a new chat.' })), []);
 
 // Failed queries: all failed is hard; a later query that worked makes it soft.
 const failedAll = freeChecks({ answer: 'x', queries: [{ sql: 'SELECT 1', error: 'Query execution was interrupted, maximum statement execution time exceeded' }] });

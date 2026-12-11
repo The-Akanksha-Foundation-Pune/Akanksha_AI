@@ -6,7 +6,7 @@ import { loadSchema, clearSchemaCache } from '../schema.js';
 import { listDatabases, assertDatabase, refreshPool, defaultDatabase } from '../db.js';
 import { getSetting, getNumberSetting, appWrite } from '../appDb.js';
 import { buildSystem, buildTools, describeTool, executeTool, runHook, runGate } from '../registry.js';
-import { filterDatabases, allowedTableSet, canUseDatabase } from '../access.js';
+import { filterDatabases, allowedTableSet, canUseDatabase, hiddenColumns } from '../access.js';
 import { rulesText, rulesChangedAt } from '../rules.js';
 import { dbLabel } from '../dbLabels.js';
 import { clarifyText, CLARIFY_PREFIX } from '../modules/clarify/index.js';
@@ -51,6 +51,15 @@ const ROUND_LIMIT_NOTE =
   '[System note: the query limit for this question is reached and no more queries can run. Answer now from the results above. ' +
   'Give what the data supports, say plainly what could not be checked and why (for example a query that timed out), and suggest how the user could narrow the question.]';
 
+// Today's date in India, for rules that depend on it ("overdue", "has left", "the current year"). Added 11 Dec 2026:
+// nothing told the model the date, and the database sessions run on UTC (db.js), so between midnight and 05:30 IST
+// CURDATE() and NOW() still gave yesterday. It changes every day, so it goes after every cached block.
+const IST_DATE = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+function todayNote(now = new Date()) {
+  return `Today is ${IST_DATE.format(now)} in India (IST, UTC+05:30). The database clock runs on UTC, so CURDATE() and NOW() still give yesterday's date between midnight and 05:30 IST. ` +
+    'For today\'s date in India write DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE), and count "this month", "overdue" and "in the last N days" from it.';
+}
+
 function sendEvent(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
@@ -86,7 +95,17 @@ router.get('/tables', async (req, res) => {
     const database = await resolveDb(req);
     const { tables, loadedAt } = await loadSchema(database, refresh);
     const allowed = await allowedTableSet(req.user, database, tables.map((t) => t.name));
-    res.json({ loadedAt, database, tables: allowed ? tables.filter((t) => allowed.has(t.name)) : tables });
+    // Columns hidden from this person (private ones for everyone, role-rule ones for restricted roles) are left out,
+    // with any index that uses one, as in the model's schema block. Until 11 Dec 2026 this list named them all,
+    // e.g. a table's Aadhaar or bank account column, to anyone who opened the address.
+    const hidden = await hiddenColumns(req.user, database);
+    const isHidden = (t, col) => hidden.has(`${t.name}.${col}`.toLowerCase());
+    const shown = (allowed ? tables.filter((t) => allowed.has(t.name)) : tables).map((t) => {
+      if (!t.columns.some((c) => isHidden(t, c.name))) return t;
+      // a copy: the table objects belong to the schema cache, which the model's schema block also reads
+      return { ...t, columns: t.columns.filter((c) => !isHidden(t, c.name)), indexes: (t.indexes || []).filter((ix) => !ix.some((c) => isHidden(t, c))) };
+    });
+    res.json({ loadedAt, database, tables: shown });
   } catch (err) {
     res.status(err.message.startsWith('Unknown database') ? 400 : 500).json({ error: err.message });
   }
@@ -164,7 +183,8 @@ router.post('/', async (req, res) => {
       // A name the person chose stays. Only a chat still called "New chat" takes its name from the first question.
       if (before.totalTurns === 0 && (!conv.title || conv.title === 'New chat')) await touchConversation(conv.id, { title: chatTitle(question) });
 
-      // Identical recent question from the same person: reuse the earlier answer, no model call.
+      // Identical recent question from the same person: reuse the earlier answer, no model call. Only an answer the
+      // model wrote is reused, never an earlier copy, so cachedAt is when its figures were worked out (11 Dec 2026).
       if (before.totalTurns === 0) {
         const hours = await getNumberSetting('answers.cache_hours', 24);
         const hit = await findRecentAnswer(req.user.id, database, question, hours, rulesChangedAt()).catch(() => null);
@@ -193,6 +213,7 @@ router.post('/', async (req, res) => {
     const rules = rulesText();
     const system = await buildSystem(ctx, [{ text: BASE_PROMPT }, ...(rules ? [{ text: rules }] : [])]);
     if (summary) system.push({ type: 'text', text: summary }); // after the cached blocks, since it changes per conversation
+    system.push({ type: 'text', text: todayNote() }); // last, with no cache_control: it changes every day
     const tools = await buildTools(ctx);
 
     const priorTurns = history.length - 1; // earlier turns of the chat; the question is the last entry
@@ -246,8 +267,10 @@ router.post('/', async (req, res) => {
         }
       }
       // Text that only points to a table or figures "above" that were never written: ask once more, tools off.
+      // Not after a refused new-chat suggestion (11 Dec 2026): that reply is meant to be short, and correcting the
+      // earlier "ask again in a new chat" naturally says "above", which made the person read the refusal twice.
       const roundText = streamedText.slice(textBefore);
-      if (final.stop_reason === 'end_turn' && round > 0 && !lastRound && !ctx.tables?.length && roundText.trim().length < 500
+      if (final.stop_reason === 'end_turn' && round > 0 && !lastRound && !ctx.tables?.length && !ctx.newChatRefused && roundText.trim().length < 500
           && HOLLOW_RE.test(roundText) && !/^\s*\|.+\|\s*$/m.test(streamedText)) {
         history.push({ role: 'assistant', content: final.content });
         history.push({ role: 'user', content: [{ type: 'text', text: HOLLOW_ANSWER_NOTE }] });

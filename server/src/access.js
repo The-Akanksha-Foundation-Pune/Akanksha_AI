@@ -148,16 +148,113 @@ const PRIVATE_COLUMNS = {
 // query text (sql module, enforceGroupedOnly): a `columns` name may appear only inside SUM/AVG/MIN/MAX/COUNT,
 // and a query that names one may not also name anything in `people`, nor use a row id other than to join two
 // tables. This is a check on how the query is written, not proof about its result: a group that happens to hold
-// one consultant still shows that person's figure, which is why RULES.md also says "fewer than 5".
+// one consultant still shows that person's figure, which is why RULES.md also says "fewer than 5", and why a
+// printed table of these figures needs that replacement inside its query (smallGroupGuardMissing below).
 const CONSULTANT_PAY = {
   columns: ['total_amount', 'amount_payable', 'rate_amount'],
   people: ['full_name', 'employee_code', 'consultant_persons', 'account_holder_name', 'netsuite_vendor_id',
     'invoice_number_prefix', 'reporting_manager_code', 'created_by', 'updated_by', 'role_description'],
   ids: ['id', 'engagement_id', 'invoice_id', 'report_id', 'submission_id', 'active_submission_key'],
   what: "an individual consultant's pay",
+  unit: 'consultants', // who a group is counted in for "fewer than 5"
+  counter: 'employee_code', // the column that tells one consultant from another (COUNT(DISTINCT ...) of it is allowed)
 };
 const GROUPED_ONLY = { consultant_mgmt: CONSULTANT_PAY, consultant_mgmt_test: CONSULTANT_PAY };
 export const groupedOnly = (database) => GROUPED_ONLY[database] || null;
+
+// Where a query names a rule's columns: [{ c, at }], whole words in any case. Both of run_sql's checks on these
+// figures use it (sql module): enforceGroupedOnly and the printed-table check below.
+const NAME_CHARS = 'A-Za-z0-9_$';
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function groupedColumnsIn(rule, sql) {
+  if (!rule) return [];
+  const text = String(sql);
+  return rule.columns.flatMap((c) => [...text.matchAll(new RegExp(`(?<![${NAME_CHARS}])${escRe(c)}(?![${NAME_CHARS}])`, 'gi'))].map((m) => ({ c, at: m.index })));
+}
+
+// A table printed with run_sql's show_table is the query's own rows, printed unchanged under the answer, and the
+// model can neither change nor take it back. So a query that names a grouped-only column is printed only when it
+// writes "fewer than 5" itself, in a string literal (CASE WHEN COUNT(DISTINCT employee_code) < 5 THEN 'fewer than 5'
+// ELSE ... END). Added 11 Dec 2026: nothing applied the rule to printed tables, and 28 of the 36 cost centres with
+// approved invoices had fewer than 5 consultants. Every role, admins included. Returns { rule, column, at,
+// conditional } (the first use of a column outside a guard) for a query without one, else null.
+// Every use of these columns must sit inside a guard: a CASE ... END that counts COUNT(DISTINCT <rule.counter>)
+// against 5 and gives the literal for the small groups (tightened the same day, after review: the literal anywhere
+// used to be enough, so a guard that counted invoices (COUNT(*) < 5), a second unguarded figure beside a guarded
+// one, the words in a comment, or a guard the wrong way round (>= 5 THEN 'fewer than 5') all printed small groups;
+// 25 cost centres with fewer than 5 consultants have 5 or more invoices). ORDER BY counts too: sorting by the real
+// amounts places each hidden group among the shown ones.
+// A figure taken over part of a group inside the aggregate (SUM(CASE WHEN month = 4 THEN amount END), SUM(IF(...)),
+// one column per month or status) is never printed, guard or not: the guard counts the whole group, and on
+// 11 Dec 2026 28 of the 41 month columns of the cost centres with 5 or more consultants covered fewer than 5.
+// Such a table is written long instead (one row per group and month, each with its guard) or the condition moves to
+// WHERE.
+const FEWER_THAN_5 = `(['"])[^'"\\n]*\\bfewer\\s+than\\s+5\\b[^'"\\n]*\\1`;
+const SQL_PIECES = /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|\/\*[\s\S]*?\*\/|--(?=[\s\x00-\x1f]|$)[^\n]*|#[^\n]*/g;
+// The query with its comments blanked out, the same length, so positions still match the query as written.
+const blankComments = (sql) => String(sql).replace(SQL_PIECES, (m) => (/^['"`]/.test(m) ? m : m.replace(/[^\n]/g, ' ')));
+// The same with the inside of every string blanked too (backticked names stay): brackets and words in a string
+// then count for nothing.
+export const blankStrings = (sql) => String(sql).replace(SQL_PIECES, (m) => (m[0] === '`' ? m : /^['"]/.test(m) ? m[0] + ' '.repeat(m.length - 2) + m[0] : m.replace(/[^\n]/g, ' ')));
+// Whether a query has a comment (/* */, /*! */, -- or #) outside its strings. run_sql refuses them (sql module): a
+// comment between a database's name and the dot (Budget/**/.expense_new) read another database past every check,
+// and MySQL runs the inside of /*! ... */ as SQL. None of the 2,234 queries the model wrote up to 11 Dec 2026 had one.
+export const hasSqlComment = (sql) => String(sql).replace(SQL_PIECES, (m) => (/^['"`]/.test(m) ? ' ' : '\u0000')).includes('\u0000');
+// Each CASE ... END of the query, nested ones too, as [start, end]; words inside quotes or backticks do not count.
+function caseSpans(text) {
+  const spans = [], open = [];
+  for (const m of text.matchAll(/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|\b(CASE|END)\b/gi)) {
+    if (!m[1]) continue;
+    if (m[1].toUpperCase() === 'CASE') open.push(m.index);
+    else if (open.length) spans.push([open.pop(), m.index + m[0].length]);
+  }
+  return spans;
+}
+const COUNTED = (counter) => `COUNT\\s*\\(\\s*DISTINCT\\s+(?:\`?\\w+\`?\\s*\\.\\s*)?\`?${counter ? escRe(counter) : '\\w+'}\`?\\s*\\)`;
+// A guard: a CASE whose first test is the count and whose small groups get the literal. Either
+// "CASE WHEN <count> < 5 (or <= 4) THEN '…fewer than 5…' …", or "CASE WHEN <count> >= 5 (or > 4) THEN … ELSE
+// '…fewer than 5…' END" with no other WHEN at that level (a second WHEN would be reached by small groups).
+const guardShapes = (counter) => [
+  new RegExp(`^CASE\\s+WHEN\\s+${COUNTED(counter)}\\s*(?:<\\s*5|<=\\s*4)(?![\\d.])\\s*THEN\\s+${FEWER_THAN_5}`, 'i'),
+  new RegExp(`^CASE\\s+WHEN\\s+${COUNTED(counter)}\\s*(?:>=\\s*5|>\\s*4)(?![\\d.])\\s*THEN\\b(?:(?!\\bWHEN\\b)[\\s\\S])*\\bELSE\\s+${FEWER_THAN_5}\\s*END$`, 'i'),
+];
+// The aggregate (SUM, AVG, …) whose brackets enclose position `at`, as [open, close] around its argument, or null.
+const AGGREGATE = /\b(?:SUM|AVG|MIN|MAX|COUNT|STD|STDDEV|STDDEV_POP|STDDEV_SAMP|VARIANCE|VAR_POP|VAR_SAMP|GROUP_CONCAT|JSON_ARRAYAGG|JSON_OBJECTAGG|BIT_AND|BIT_OR|BIT_XOR)\s*$/i;
+function aggregateAround(text, at) {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (text[i] === ')') depth++;
+    else if (text[i] === '(') {
+      if (depth > 0) { depth--; continue; }
+      if (!AGGREGATE.test(text.slice(Math.max(0, i - 40), i))) continue;
+      let d = 0;
+      for (let j = i; j < text.length; j++) {
+        if (text[j] === '(') d++;
+        else if (text[j] === ')' && --d === 0) return [i, j];
+      }
+      return [i, text.length];
+    }
+  }
+  return null;
+}
+// An argument that picks rows: a CASE, IF(), or a comparison (SUM(amount * (month = 4))).
+const PICKS_ROWS = /\bCASE\b|\bIF\s*\(|<>|!=|<=|>=|[<>=]|\bIN\s*\(|\bLIKE\b|\bBETWEEN\b|\bREGEXP\b/i;
+export function smallGroupGuardMissing(database, sql) {
+  const rule = groupedOnly(database);
+  if (!rule) return null;
+  const text = blankComments(sql);
+  const plain = blankStrings(sql); // for brackets and words: strings blanked
+  const hits = groupedColumnsIn(rule, plain);
+  if (!hits.length) return null;
+  const shapes = guardShapes(rule.counter);
+  const guards = caseSpans(text).filter(([a, b]) => { const s = text.slice(a, b); return shapes.some((re) => re.test(s)); });
+  for (const h of hits) {
+    const agg = aggregateAround(plain, h.at);
+    if (agg && PICKS_ROWS.test(plain.slice(agg[0] + 1, agg[1]))) return { rule, column: h.c, at: h.at, conditional: true };
+    if (!guards.some(([a, b]) => h.at > a && h.at < b)) return { rule, column: h.c, at: h.at, conditional: false };
+  }
+  return null;
+}
 
 export function privateTables(database, allTableNames) {
   const named = new Set((PRIVATE_TABLES[database] || []).map((t) => t.toLowerCase()));

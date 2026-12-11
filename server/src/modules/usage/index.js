@@ -13,12 +13,20 @@ export async function priceFor(model) {
   return pricingCache.rows.find((r) => r.model === model) || null;
 }
 
+// What one call cost, from its usage and the model's prices (model_pricing). Cache writes are priced by how long
+// they are saved for (11 Dec 2026): five minutes at cache_write_per_mtok (1.25x input), one hour at 2x input.
+// Before, every write was priced at the five-minute rate, so the one-hour save of chat's schema block (and the tools,
+// base prompt and rules in front of it) was booked at 62.5% of what Anthropic charges. The API gives the one-hour
+// part in usage.cache_creation; without that field every write counts as five-minute, as before.
 export function costOf(usage, price) {
   if (!price || !usage) return 0;
   const per = (n, p) => (Number(n) || 0) * Number(p) / 1_000_000;
+  const writes = Number(usage.cache_creation_input_tokens) || 0;
+  const hour = Math.min(writes, Number(usage.cache_creation?.ephemeral_1h_input_tokens) || 0);
   return per(usage.input_tokens, price.input_per_mtok)
     + per(usage.cache_read_input_tokens, price.cache_read_per_mtok)
-    + per(usage.cache_creation_input_tokens, price.cache_write_per_mtok)
+    + per(writes - hour, price.cache_write_per_mtok)
+    + per(hour, 2 * Number(price.input_per_mtok))
     + per(usage.output_tokens, price.output_per_mtok);
 }
 

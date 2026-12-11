@@ -2,16 +2,24 @@
 // choose one in the header. A small Haiku call reads a catalog (database name + its table names, limited to what
 // this user may see) and answers with one name. The chat then runs against that single database as before;
 // a conversation still never mixes schemas.
+// Each pick is written to api_requests with no user, conversation or message (11 Dec 2026): still charged to nobody
+// (decision of 24 Nov 2026), but its cost now shows on the Admin pages and not only on Anthropic's bill.
 import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import { listDatabases, defaultDatabase } from '../../db.js';
 import { loadSchema } from '../../schema.js';
-import { getSetting } from '../../appDb.js';
+import { getSetting, appWrite } from '../../appDb.js';
 import { filterDatabases, allowedTableSet } from '../../access.js';
 import { financeAccess } from '../../financeAccess.js';
 import { rulesText } from '../../rules.js';
+import { costOf, priceFor } from '../usage/index.js';
 
 const client = new Anthropic();
+const MODEL = 'claude-haiku-5-5';
+const EFFORT = 'low';
+// Saved for an hour: picks are often more than five minutes apart, so a five-minute save would mostly be written
+// again (at 1.25x input) instead of read back (at 0.1x).
+const SAVE_1H = { type: 'ephemeral', ttl: '1h' };
 const MAX_TABLES_PER_DB = 80;
 const CATALOG_TTL_MS = 10 * 60_000;
 const catalogs = new Map(); // role -> { at, names, text }
@@ -75,38 +83,76 @@ async function catalogFor(user) {
   return entry;
 }
 
-export async function pickDatabase(user, question, { current = '', previous = '' } = {}) {
+// The pick's row in api_requests. No user, conversation or message: charged to nobody's credit and not counted as a
+// prompt (quotas count message ids). database_name is the database picked; stop_reason is labelled the way the
+// nightly review labels its calls, so these rows can be told apart.
+async function recordPick(r, database, latencyMs) {
+  const u = r.usage || {};
+  const model = r.model || MODEL;
+  const cost = costOf(u, await priceFor(model));
+  await appWrite(
+    `INSERT INTO api_requests (message_id, conversation_id, user_id, database_name, model, effort, round_no, stop_reason,
+       input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, thinking_tokens, cost_usd, latency_ms)
+     VALUES (NULL, NULL, NULL, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [database, model, EFFORT, `autodb:${r.stop_reason}`.slice(0, 32),
+     u.input_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, u.output_tokens || 0,
+     u.output_tokens_details?.thinking_tokens || 0, cost.toFixed(6), latencyMs],
+  );
+}
+
+// record = false leaves the call out of api_requests (eval runs keep their model calls out of people's usage).
+export async function pickDatabase(user, question, { current = '', previous = '', record = true } = {}) {
   const { names, text } = await catalogFor(user);
   if (!names.length) throw new Error('No databases available');
   // In an ongoing chat the safe answer is to stay where the chat already is.
   const staying = current && names.includes(current) ? current : '';
   const fallback = staying || (names.includes(defaultDatabase()) ? defaultDatabase() : names[0]);
   if (names.length === 1) return { database: names[0], picked: false };
+  const rules = rulesText();
+  const started = Date.now();
   const r = await client.messages.create({
-    model: 'claude-haiku-5-5',
+    model: MODEL,
     max_tokens: 300,
-    output_config: { effort: 'low' },
-    system:
-      'You route a question to the one MySQL database that most likely holds the data to answer it. ' +
-      'Below is each database with a description where one exists, then its table names (largest first, with rough row counts). ' +
-      'Trust a description over a table name: a similarly named table in another database may be old or about something else. ' +
-      'Reply with only the database name, exactly as listed, and nothing else. ' +
-      (staying
-        ? `This is a follow-up in a conversation that is using ${staying}.${previous ? ` The previous question was: "${String(previous).replace(/\s+/g, ' ').slice(0, 300)}".` : ''} ` +
-          `A follow-up that refines, breaks down, corrects or continues the previous question stays on ${staying}, as does anything short or ambiguous. ` +
-          `Reply with another database only when the new question is clearly about a different kind of data that ${staying} does not hold. `
-        : '') +
-      `If none clearly fits, reply with ${fallback}.` +
-      // server/prompts/RULES.md: the data owners' rules. They beat descriptions, table names and staying put.
-      (rulesText() ? `\n\nRules from the data owners. A rule that names a database for a topic decides the answer, even for a follow-up, as long as that database is listed below:\n${rulesText()}` : '') +
-      `\n\n${text}`,
+    output_config: { effort: EFFORT },
+    // Stable text first, so later picks read the saved prompt back (11 Dec 2026: before, the whole prompt, rules file
+    // included, was one unsaved string, with a follow-up's sentences in front of the rules). Block 1, the instructions
+    // and the rules, is the same for everyone. Block 2, the catalog, is one per role and finance access and changes
+    // when row counts do, so it has its own save point and block 1 is still read back. Block 3 belongs to this
+    // conversation and is never saved. The blank lines kept these parts apart when they were one string.
+    system: [
+      {
+        type: 'text',
+        text:
+          'You route a question to the one MySQL database that most likely holds the data to answer it. ' +
+          'Below is each database with a description where one exists, then its table names (largest first, with rough row counts). ' +
+          'Trust a description over a table name: a similarly named table in another database may be old or about something else. ' +
+          'Reply with only the database name, exactly as listed, and nothing else.' +
+          // server/prompts/RULES.md: the data owners' rules. They beat descriptions, table names and staying put.
+          (rules ? `\n\nRules from the data owners. A rule that names a database for a topic decides the answer, even for a follow-up, as long as that database is listed below:\n${rules}` : ''),
+        cache_control: SAVE_1H,
+      },
+      { type: 'text', text: `\n\n${text}`, cache_control: SAVE_1H },
+      {
+        type: 'text',
+        text: '\n\n' +
+          (staying
+            ? `This is a follow-up in a conversation that is using ${staying}.${previous ? ` The previous question was: "${String(previous).replace(/\s+/g, ' ').slice(0, 300)}".` : ''} ` +
+              `A follow-up that refines, breaks down, corrects or continues the previous question stays on ${staying}, as does anything short or ambiguous. ` +
+              `Reply with another database only when the new question is clearly about a different kind of data that ${staying} does not hold. `
+            : '') +
+          `If none clearly fits, reply with ${fallback}.`,
+      },
+    ],
     messages: [{ role: 'user', content: String(question).slice(0, 1500) }],
   });
   const answer = (r.content.find((b) => b.type === 'text')?.text || '').trim();
   // exact match first, then the longest listed name that appears in the reply
   const exact = names.find((n) => n.toLowerCase() === answer.toLowerCase().replace(/[`"'.\s]/g, ''));
   const loose = [...names].sort((a, b) => b.length - a.length).find((n) => new RegExp(`(^|[^A-Za-z0-9_])${n}([^A-Za-z0-9_]|$)`, 'i').test(answer));
-  return { database: exact || loose || fallback, picked: !!(exact || loose) };
+  const database = exact || loose || fallback;
+  // Not awaited: the person is waiting for the pick, and the row can follow it.
+  if (record) recordPick(r, database, Date.now() - started).catch((err) => console.warn('autodb: could not record the pick:', err.message));
+  return { database, picked: !!(exact || loose) };
 }
 
 const routes = Router();
