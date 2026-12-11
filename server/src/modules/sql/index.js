@@ -388,6 +388,7 @@ export default {
         const maxRows = await getNumberSetting('max_rows_per_query', 200);
         const started = Date.now();
         let result, error = null;
+        ctx.queriesRun = (ctx.queriesRun || 0) + 1; // the newchat module reads this: no hand-off once an answer is under way
         try {
           result = await runReadOnlySql(ctx.database, runSql, { maxRows });
         } catch (err) {

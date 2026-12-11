@@ -441,7 +441,8 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - **POC (point of contact): ask which side.** "Who is the POC for Apple?" can mean the
     Akanksha staff member who looks after the donor or the donor's own contact person. This is a
     required question, like the one on absent students: giving both sides unasked is wrong. Before
-    running any query, ask with the `ask_user` tool: one question, "Which POC do you mean?", with
+    running any query, and only when the database in use is `dr_workspace` (anywhere else, hand the
+    question to a new chat without asking), ask with the `ask_user` tool: one question, "Which POC do you mean?", with
     the options "Akanksha side POC" and "Donor side POC" and the extra option "Both" (not `multi`,
     no `options_sql`: these choices are not data). Skip the question only when the person has
     already said which one in this chat ("our POC", "Akanksha's POC", "who looks after",
