@@ -209,7 +209,8 @@ export function groupedColumnsIn(rule, sql) {
 // writes "fewer than 5" itself, in a string literal (CASE WHEN COUNT(DISTINCT employee_code) < 5 THEN 'fewer than 5'
 // ELSE ... END). Added 11 Dec 2026: nothing applied the rule to printed tables, and 28 of the 36 cost centres with
 // approved invoices had fewer than 5 consultants. Every role, admins included. Returns { rule, column, at,
-// conditional } (the first use of a column outside a guard) for a query without one, else null.
+// conditional, counted } (the first use of a column outside a guard; counted = the prefix of a guard that counts
+// another table's consultants) for a query without one, else null.
 // Every use of these columns must sit inside a guard: a CASE ... END that counts COUNT(DISTINCT <rule.counter>)
 // against 5 and gives the literal for the small groups (tightened the same day, after review: the literal anywhere
 // used to be enough, so a guard that counted invoices (COUNT(*) < 5), a second unguarded figure beside a guarded
@@ -221,7 +222,9 @@ export function groupedColumnsIn(rule, sql) {
 // 11 Dec 2026 28 of the 41 month columns of the cost centres with 5 or more consultants covered fewer than 5.
 // Such a table is written long instead (one row per group and month, each with its guard) or the condition moves to
 // WHERE.
-const FEWER_THAN_5 = `(['"])[^'"\\n]*\\bfewer\\s+than\\s+5\\b[^'"\\n]*\\1`;
+// The quote is a named group: a numbered one (\1) would point at whatever group comes first in the regex it is
+// put in, and the count's table prefix (COUNTED) is a group too.
+const FEWER_THAN_5 = `(?<fq>['"])[^'"\\n]*\\bfewer\\s+than\\s+5\\b[^'"\\n]*\\k<fq>`;
 const SQL_PIECES = /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|\/\*[\s\S]*?\*\/|--(?=[\s\x00-\x1f]|$)[^\n]*|#[^\n]*/g;
 // The query with its comments blanked out, the same length, so positions still match the query as written.
 const blankComments = (sql) => String(sql).replace(SQL_PIECES, (m) => (/^['"`]/.test(m) ? m : m.replace(/[^\n]/g, ' ')));
@@ -242,7 +245,8 @@ function caseSpans(text) {
   }
   return spans;
 }
-const COUNTED = (counter) => `COUNT\\s*\\(\\s*DISTINCT\\s+(?:\`?\\w+\`?\\s*\\.\\s*)?\`?${counter ? escRe(counter) : '\\w+'}\`?\\s*\\)`;
+// The count of consultants, with the table prefix it is written with kept as q (or qb when backticked).
+const COUNTED = (counter) => `COUNT\\s*\\(\\s*DISTINCT\\s+(?:(?:\`(?<qb>[^\`]+)\`|(?<q>\\w+))\\s*\\.\\s*)?\`?${counter ? escRe(counter) : '\\w+'}\`?\\s*\\)`;
 // A guard: a CASE whose first test is the count and whose small groups get the literal. Either
 // "CASE WHEN <count> < 5 (or <= 4) THEN '…fewer than 5…' …", or "CASE WHEN <count> >= 5 (or > 4) THEN … ELSE
 // '…fewer than 5…' END" with no other WHEN at that level (a second WHEN would be reached by small groups).
@@ -269,6 +273,43 @@ function aggregateAround(text, at) {
   }
   return null;
 }
+// The table prefix written before position `at` ("i" for i.total_amount or `i`.`total_amount`), or '' for none.
+const QUALIFIER = /(?:`([^`]+)`|([A-Za-z0-9_$]+))\s*\.\s*`?$/;
+export const qualifierBefore = (text, at) => { const m = QUALIFIER.exec(String(text).slice(0, at)); return m ? m[1] || m[2] : ''; };
+// The query level that holds position `at`: the inside of the innermost bracketed SELECT (or WITH) around it, as
+// [start, end], or the whole query. Brackets inside backticked names count for nothing.
+const unnamed = (text) => String(text).replace(/`[^`]*`/g, (m) => '`' + 'x'.repeat(Math.max(0, m.length - 2)) + '`');
+function levelAround(text, at) {
+  const t = unnamed(text), open = [];
+  let best = null;
+  const isLevel = (a, b) => /^\s*(?:SELECT|WITH)\b/i.test(t.slice(a + 1, b));
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '(') open.push(i);
+    else if (t[i] === ')' && open.length) {
+      const a = open.pop();
+      if (a < at && at < i && (!best || a > best[0]) && isLevel(a, i)) best = [a, i];
+    }
+  }
+  for (const a of open) if (a < at && (!best || a > best[0]) && isLevel(a, t.length)) best = [a, t.length];
+  return best ? [best[0] + 1, best[1]] : [0, t.length];
+}
+// Whether that level reads a single table: its own FROM (bracketed parts blanked) has no JOIN and no comma. Then
+// a bare employee_code and a bare amount, or one with a prefix and one without, come from the same table.
+function readsOneTable(text, at) {
+  const [start, end] = levelAround(text, at);
+  const t = unnamed(text);
+  let level = '', depth = 0;
+  for (let i = start; i < end; i++) {
+    const ch = t[i];
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    level += depth > 0 ? ' ' : ch;
+    if (ch === '(') depth++;
+  }
+  let from0 = 0; // the SELECT this position belongs to (a UNION has several at one level)
+  for (const m of level.matchAll(/\bSELECT\b/gi)) if (m.index < at - start) from0 = m.index;
+  const from = /\bFROM\b([\s\S]*?)(?=\b(?:WHERE|GROUP\s+BY|HAVING|WINDOW|ORDER\s+BY|LIMIT|UNION|INTERSECT|EXCEPT|FOR|LOCK|INTO)\b|$)/i.exec(level.slice(from0));
+  return !from || !/JOIN\b|,/i.test(from[1]);
+}
 // An argument that picks rows: a CASE, IF(), or a comparison (SUM(amount * (month = 4))).
 const PICKS_ROWS = /\bCASE\b|\bIF\s*\(|<>|!=|<=|>=|[<>=]|\bIN\s*\(|\bLIKE\b|\bBETWEEN\b|\bREGEXP\b/i;
 export function smallGroupGuardMissing(database, sql) {
@@ -279,11 +320,25 @@ export function smallGroupGuardMissing(database, sql) {
   const hits = groupedColumnsIn(rule, plain);
   if (!hits.length) return null;
   const shapes = guardShapes(rule.counter);
-  const guards = caseSpans(text).filter(([a, b]) => { const s = text.slice(a, b); return shapes.some((re) => re.test(s)); });
+  const guards = [];
+  for (const [a, b] of caseSpans(text)) {
+    const m = shapes.map((re) => re.exec(text.slice(a, b))).find(Boolean);
+    if (m) guards.push({ a, b, counter: m.groups?.qb ?? m.groups?.q ?? '' });
+  }
   for (const h of hits) {
     const agg = aggregateAround(plain, h.at);
     if (agg && PICKS_ROWS.test(plain.slice(agg[0] + 1, agg[1]))) return { rule, column: h.c, at: h.at, conditional: true };
-    if (!guards.some(([a, b]) => h.at > a && h.at < b)) return { rule, column: h.c, at: h.at, conditional: false };
+    const around = guards.filter((g) => h.at > g.a && h.at < g.b);
+    if (!around.length) return { rule, column: h.c, at: h.at, conditional: false };
+    // The guard must count the consultants this amount belongs to (re-check, 11 Dec 2026: from consultant_engagements
+    // LEFT JOIN the invoices, COUNT(DISTINCT e.employee_code) counted every engaged consultant while the sum covered
+    // only those who invoiced, and 11 of 14 such figures were for 1 to 4 people). So the count and the amount have
+    // the same table prefix, or the query level reads one table; and the amount sits at the guard's own level, not
+    // in a subquery inside it, which could pick any rows.
+    const prefix = qualifierBefore(plain, h.at);
+    const level = levelAround(plain, h.at)[0];
+    const counts = (g) => levelAround(plain, g.a)[0] === level && ((prefix && g.counter === prefix) || readsOneTable(plain, h.at));
+    if (!around.some(counts)) return { rule, column: h.c, at: h.at, conditional: false, counted: around[0].counter };
   }
   return null;
 }

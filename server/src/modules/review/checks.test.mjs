@@ -98,6 +98,16 @@ assert.ok(failedAll.issues.some(isHard));
 const failedOne = freeChecks({ answer: 'x', queries: [{ sql: 'SELECT 1', error: 'Illegal mix of collations' }, { sql: 'SELECT 2' }], reruns: [{ text: 'x\n2' }] });
 assert.equal(failedOne.issues.some(isHard), false);
 
+// Re-check, 11 Dec 2026: a * over another table brings no score, and IS NULL OR ... THEN NULL leaves the zeros out.
+const FILTERED = "r AS (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL)";
+assert.ok(!razZeros(`WITH s AS (SELECT * FROM city), ${FILTERED} SELECT s.city_name, AVG(r.comprehension_score) FROM r JOIN s ON s.school_name = r.school_name GROUP BY s.city_name`));
+assert.ok(!razZeros(`WITH ${FILTERED} SELECT c.city_name, AVG(r.comprehension_score) FROM r JOIN (SELECT * FROM city) c ON c.school_name = r.school_name GROUP BY c.city_name`));
+assert.ok(!razZeros("SELECT grade_name, AVG(CASE WHEN comprehension IS NULL OR attendance = 'A' THEN NULL ELSE comprehension_score END) FROM raz_assessment_data GROUP BY grade_name"));
+assert.ok(!razZeros(`WITH ${FILTERED}, s AS (SELECT * FROM r) SELECT AVG(comprehension_score) FROM s`));
+// Still flagged: the same chain unfiltered, and the table read straight beside a * over city.
+assert.ok(razZeros('WITH r AS (SELECT * FROM raz_assessment_data), s AS (SELECT * FROM r) SELECT AVG(comprehension_score) FROM s'));
+assert.ok(razZeros('WITH s AS (SELECT * FROM city) SELECT s.city_name, AVG(r.comprehension_score) FROM raz_assessment_data r JOIN s ON s.school_name = r.school_name GROUP BY s.city_name'));
+
 // Budget's grand-total row left out with a filter on Type, which is blank from April 2026: the whole year goes.
 const typeDrops = (sql) => budgetKinds(sql).includes('rule_budget_type_filter');
 const SPEND = "SELECT ROUND(SUM(Amount)) FROM expense_new WHERE Account_Grouped LIKE '600000 - DIRECT EXPENSES%'";
@@ -110,6 +120,15 @@ assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL OR Type <> 'Overall Total')`));
 assert.ok(!typeDrops(`${SPEND} AND COALESCE(Type, '') <> 'Overall Total'`));
 assert.ok(!typeDrops(`${SPEND} AND NOT (Type <=> 'Overall Total')`));
 assert.ok(!typeDrops(`${SPEND} -- AND Type <> 'Overall Total'`)); // a comment is not a filter
+// Each filter on its own (re-check, 11 Dec 2026, sql_runs 2245): a NULL-safe join, COALESCE(Type, ...) in the
+// select list or Type IS NULL in another part of the query no longer excuses a plain filter.
+assert.ok(typeDrops(`${SPEND} AND Type <> 'Overall Total'`.replace('FROM expense_new', 'FROM expense_new e LEFT JOIN gl_account_codes g ON g.name <=> e.GL')));
+assert.ok(typeDrops(`${SPEND} AND Type <> 'Overall Total'`.replace('SELECT ', "SELECT COALESCE(Type, 'blank') AS t, ")));
+assert.ok(typeDrops(`${SPEND} AND Type <> 'Overall Total' UNION ALL ${SPEND} AND Type IS NULL`));
+// Still not flagged: the pair in either order, with a prefix, ISNULL(), NOT IN and NOT LIKE.
+assert.ok(!typeDrops(`${SPEND} AND (e.Type <> 'Overall Total' OR e.Type IS NULL)`.replace('FROM expense_new', 'FROM expense_new e')));
+assert.ok(!typeDrops(`${SPEND} AND (ISNULL(Type) OR Type NOT IN ('Overall Total'))`));
+assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL OR Type NOT LIKE 'Overall%')`));
 assert.ok(!kinds(freeChecks({ answer: 'x', database: 'Finance', queries: [{ sql: `${SPEND} AND Type <> 'Overall Total'` }], reruns: [] })).includes('rule_budget_type_filter'));
 
 // Hollow, empty and stopped answers.

@@ -48,6 +48,17 @@ assert.equal(cell('Ref 0012345678901', { name: 'x', orgName: '', characterSet: T
 // In JSON (JSON_ARRAYAGG, JSON_OBJECTAGG): values and keys, text and numbers.
 assert.deepEqual(cell([`HDFC A/C ${N14}`, Number(N14), { [N14]: 5 }], { name: 'j', orgName: '', characterSet: TEXT, columnType: JSON_TYPE }),
   ['HDFC A/C xxxx5678', 'xxxx5678', { xxxx5678: 5 }]);
+// Re-check, 11 Dec 2026: JSON from a result MySQL builds first (DISTINCT JSON_OBJECT, a CTE with JSON_ARRAYAGG) comes
+// with the binary character set and is still parsed; CAST(... AS DECIMAL(20,0)) of a number cut from a name is a
+// DECIMAL; CAST(... AS BINARY) is a Buffer. All three came back whole.
+assert.deepEqual(cell({ acct: `HDFC A/C ${N14}`, n: Number(FD8) }, { name: 'j', orgName: '', characterSet: BINARY, columnType: JSON_TYPE }),
+  { acct: 'HDFC A/C xxxx5678', n: 'xxxx4321' });
+assert.deepEqual(cell([N14], { name: 'j', orgName: '', characterSet: BINARY, columnType: JSON_TYPE }), ['xxxx5678']);
+assert.equal(cell(N14, { name: 'd', orgName: '', characterSet: BINARY, columnType: NEWDECIMAL }), 'xxxx5678');
+assert.equal(cell('12345678901', { name: 'd', orgName: '', characterSet: BINARY, columnType: NEWDECIMAL }, ZERO_LED), 'xxxx8901');
+assert.equal(cell(Buffer.from(`HDFC A/C ${N14}`), { name: 'b', orgName: '', characterSet: BINARY, columnType: 253 }), 'HDFC A/C xxxx5678');
+const bits = Buffer.from([1]);
+assert.equal(cell(bits, { name: 'flag', orgName: 'flag', characterSet: BINARY, columnType: 16 }), bits); // nothing to mask: the Buffer itself
 // Left alone: digits that are not account numbers (voucher numbers, counts, years), amounts, dates, empty cells.
 assert.equal(cell('123456789', { name: 'Voucher_Document_Number', orgName: 'Voucher_Document_Number', characterSet: TEXT }), '123456789');
 assert.equal(cell('Voucher 12345678'), 'Voucher 12345678');
@@ -132,6 +143,26 @@ assert.equal(smallGroupGuardMissing('consultant_mgmt', `SELECT e.cost_centre, ca
 assert.equal(smallGroupGuardMissing('consultant_mgmt', `SELECT e.cost_centre, ')' AS x, ${guarded.slice('SELECT e.cost_centre, '.length)}`), null);
 // Not a guard: compared with 50, not 5.
 assert.ok(smallGroupGuardMissing('consultant_mgmt', guarded.replaceAll('< 5 THEN', '< 50 THEN')));
+// Re-check, 11 Dec 2026: the guard must count the consultants the amount belongs to. From consultant_engagements
+// LEFT JOIN the invoices, COUNT(DISTINCT e.employee_code) counts every engaged consultant while the sum covers only
+// those who invoiced (11 of 14 such figures were for 1 to 4 people). Held back: another table's count, a bare count
+// and amount in a join (comma or STRAIGHT_JOIN included), a prefix that differs only in case (aliases are
+// case-sensitive here), and an amount in a subquery inside the guard, which can pick any rows.
+const leftJoin = "FROM consultant_engagements e LEFT JOIN consultant_invoices i ON i.engagement_id = e.id AND i.status = 'APPROVED' GROUP BY e.cost_centre";
+const byCount = (count, amount = 'i.total_amount', from = leftJoin) => `SELECT e.cost_centre, CASE WHEN COUNT(DISTINCT ${count}) < 5 THEN 'fewer than 5' ELSE ROUND(SUM(${amount})) END AS invoiced ${from}`;
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('e.employee_code'))?.counted, 'e');
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('employee_code', 'total_amount'))?.counted, '');
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('I.employee_code'))?.counted, 'I');
+assert.ok(smallGroupGuardMissing('consultant_mgmt', byCount('employee_code', 'total_amount', 'FROM consultant_invoices i, consultant_engagements e WHERE e.id = i.engagement_id GROUP BY e.cost_centre')));
+assert.ok(smallGroupGuardMissing('consultant_mgmt', byCount('employee_code', 'total_amount', 'FROM consultant_invoices i STRAIGHT_JOIN consultant_engagements e ON e.id = i.engagement_id GROUP BY e.cost_centre')));
+assert.ok(smallGroupGuardMissing('consultant_mgmt', `SELECT e.cost_centre, CASE WHEN COUNT(DISTINCT i.employee_code) < 5 THEN 'fewer than 5' ELSE (SELECT SUM(x.total_amount) FROM consultant_invoices x WHERE x.invoice_date = '2026-04-03') END AS v ${join}`));
+// Printed: the amount's own table counted, with the same prefix (in the LEFT JOIN too), or a level that reads one
+// table, bare or with a prefix on one side, a CTE included.
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('i.employee_code')), null);
+const oneTable = "FROM consultant_invoices i WHERE i.status = 'APPROVED' GROUP BY i.period";
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('employee_code', 'total_amount', oneTable).replace('e.cost_centre', 'i.period')), null);
+assert.equal(smallGroupGuardMissing('consultant_mgmt', byCount('employee_code', 'i.total_amount', oneTable).replace('e.cost_centre', 'i.period')), null);
+assert.equal(smallGroupGuardMissing('consultant_mgmt', `WITH t AS (${byCount('employee_code', 'total_amount', oneTable).replace('e.cost_centre', 'i.period')}) SELECT period, invoiced FROM t ORDER BY period`), null);
 // The pay lock accepts both (it checks how amounts are read, not group sizes) and still refuses one person's pay.
 assert.doesNotThrow(() => enforceGroupedOnly(pay, guarded));
 assert.doesNotThrow(() => enforceGroupedOnly(pay, unguarded));
@@ -158,6 +189,14 @@ assert.match(await unprintedTableNote(ctx, 'SELECT e.cost_centre, SUM(`i`.`total
 assert.match(await unprintedTableNote(ctx, 'SELECT period, SUM(amount_payable) FROM consultant_work_reports GROUP BY period'),
   /COUNT\(DISTINCT employee_code\) < 5 THEN 'fewer than 5' ELSE ROUND\(SUM\(amount_payable\)\) END/);
 assert.equal(await unprintedTableNote({ database: 'AFDW', user: null }, unguarded), null);
+// A guard that counts another table: the note says to count the amount's own table, and its example passes.
+const wrongCount = await unprintedTableNote(ctx, byCount('e.employee_code'));
+assert.match(wrongCount, /must count the consultants who have these amounts/);
+assert.match(wrongCount, /\(e\.employee_code\)/);
+const fixed = wrongCount.match(/CASE WHEN .*? END/)[0];
+assert.equal(fixed, "CASE WHEN COUNT(DISTINCT i.employee_code) < 5 THEN 'fewer than 5' ELSE ROUND(SUM(i.total_amount)) END");
+assert.equal(smallGroupGuardMissing('consultant_mgmt', `SELECT e.cost_centre, ${fixed} AS invoiced ${leftJoin}`), null);
+assert.match(await unprintedTableNote(ctx, byCount('employee_code', 'total_amount')), /with i the alias of the table the amount comes from/);
 // The note says how to sort, and for a figure over part of a group, how to write the table instead.
 assert.match(note, /ORDER BY <its column name> \+ 0 DESC/);
 const partNote = await unprintedTableNote(ctx, `SELECT e.cost_centre, ROUND(SUM(CASE WHEN MONTH(i.invoice_date) = 4 THEN i.total_amount END)) AS april ${join}`);
@@ -167,3 +206,6 @@ assert.match(partNote, /write the table long/);
 assert.doesNotMatch(await unprintedTableNote(ctx, 'SELECT period, status, SUM(amount_payable) FROM consultant_work_reports GROUP BY period, status'), /In a join/);
 assert.match(await unprintedTableNote(ctx, 'SELECT e.cost_centre, SUM(total_amount) FROM consultant_invoices, consultant_engagements e WHERE e.id = engagement_id GROUP BY e.cost_centre'), /In a join/);
 console.log('privacy: all checks passed');
+// Importing the sql module starts a read of the approved rules (rules.js); with a database reachable its open
+// connection would keep this process alive (it hung CI until the step's env left AI_DB_NAME empty).
+process.exit(0);

@@ -69,7 +69,7 @@ const PROBES = [
   },
   {
     key: 'helpdesk_open', database: 'IT_helpdesk', tables: ['tickets'],
-    sql: (today) => `SELECT COUNT(*) AS open_n, MAX(DATEDIFF(${today}, created_at)) AS oldest FROM tickets WHERE status NOT IN ('resolved', 'closed')`,
+    sql: (today) => `SELECT COUNT(*) AS open_n, MAX(DATEDIFF(${today}, DATE(created_at + INTERVAL 330 MINUTE))) AS oldest FROM tickets WHERE status NOT IN ('resolved', 'closed')`,
     say: (r) => (Number(r.open_n) > 0 ? `${plural(r.open_n, 'IT helpdesk ticket is', 'IT helpdesk tickets are')} open right now. The oldest was raised ${plural(r.oldest, 'day', 'days')} ago.` : null),
     question: 'How many helpdesk tickets are open right now, by school, and which have been open longest?',
   },

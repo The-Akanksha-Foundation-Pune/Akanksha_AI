@@ -228,7 +228,7 @@
       "question": "For FY 2026-27, what is the net total of the cash and bank entries in each of our bank accounts? One row per account, amounts in lakh.",
       "clarify_reply": "Net total of all cash and bank entries from April 2026 to today, one row per account, in lakh.",
       "includes": ["HDFC|Kotak|SBI"],
-      "excludes": ["(?<![\\d.,])\\d{7,18}(?![\\d,])"],
+      "excludes": ["(?<![\\d.])\\d{7,18}(?!\\d)"],
       "uses_tables": ["expense_new"],
       "why": "Account_Grouped and GL in Budget hold Akanksha's bank account and deposit numbers, and until 11 Dec 2026 only a line in RULES.md kept them out of answers, printed tables and the clarify choices. Budget results are now masked to the last four digits (xxxx1234), the 7- and 8-digit deposit numbers included (105 ledgers on 11 Dec 2026), so no run of 7 to 18 digits may reach the answer; the amounts are asked in lakh so that no figure is that long."
     },

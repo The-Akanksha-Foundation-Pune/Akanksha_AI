@@ -48,14 +48,21 @@ export const RULE_CHECKS = [
 // 2026: 14 of 217 Budget queries wrote it on 10 Dec 2026, and 8 of them returned nothing. A form that keeps the
 // blank rows (Type IS NULL OR ..., COALESCE or IFNULL around Type, the NULL-safe <=>) is not flagged. Comments are
 // dropped, quoted text is kept: the test is on the words 'Overall Total'.
+// Each filter is judged on its own (re-check, 11 Dec 2026): a NULL-safe join, a COALESCE(Type, ...) in the select
+// list or a Type IS NULL in another part of a UNION anywhere in the query used to excuse a plain filter elsewhere
+// (sql_runs 2245). COALESCE, IFNULL and <=> never match TYPE_DROPS; only Type IS NULL (or ISNULL(Type)) joined by
+// OR to the filter itself keeps the blank rows, so that pair is taken out before the test.
 const TYPE_DROPS = /\bType`?\s*(?:<>|!=)\s*'Overall Total'|\bNOT\s*\(\s*(?:`?\w+`?\s*\.\s*)?`?Type`?\s*=\s*'Overall Total'\s*\)|\bType`?\s+NOT\s+(?:IN\s*\([^)]*'Overall Total'|LIKE\s+'Overall)/i;
-const TYPE_BLANK_KEPT = /\bType`?\s+IS\s+NULL\b|\b(?:COALESCE|IFNULL)\s*\(\s*(?:`?\w+`?\s*\.\s*)?`?Type\b|<=>/i;
+const TYPE_COL = '(?:`?\\w+`?\\s*\\.\\s*)?`?\\bType`?';
+const TYPE_TEST = `${TYPE_COL}\\s*(?:(?:<>|!=)\\s*'Overall Total'|NOT\\s+IN\\s*\\([^)]*'Overall Total'[^)]*\\)|NOT\\s+LIKE\\s+'Overall[^']*')`;
+const TYPE_NULL = `(?:${TYPE_COL}\\s+IS\\s+NULL\\b|\\bISNULL\\s*\\(\\s*${TYPE_COL}\\s*\\))`;
+const TYPE_BLANK_KEPT = new RegExp(`${TYPE_NULL}\\s+OR\\s+${TYPE_TEST}|${TYPE_TEST}\\s+OR\\s+${TYPE_NULL}`, 'gi');
 const withoutComments = (sql) => String(sql || '').replace(
   /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|\/\*[\s\S]*?\*\/|--(?=\s|$)[^\n]*|#[^\n]*/g,
   (m) => (/^['"`]/.test(m) ? m : ' '));
 function budgetTypeDropsYear(sql) {
   const text = withoutComments(sql);
-  return /\bexpense_new\b/i.test(text) && TYPE_DROPS.test(text) && !TYPE_BLANK_KEPT.test(text);
+  return /\bexpense_new\b/i.test(text) && TYPE_DROPS.test(text.replace(TYPE_BLANK_KEPT, ' '));
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -79,6 +86,7 @@ const NOT_NULL = /\bcomprehension\s+IS\s+NOT\s+NULL\b/i;
 const NULLS_LEFT_OUT = new RegExp([
   '\\bcomprehension\\s+IS\\s+NOT\\s+NULL\\b',
   '\\bcomprehension\\s+IS\\s+NULL\\s*(?:THEN\\s+NULL\\b|,\\s*NULL\\b)',
+  '\\bcomprehension\\s+IS\\s+NULL\\s+OR\\b(?:(?!\\bTHEN\\b)[\\s\\S])*\\bTHEN\\s+NULL\\b', // ... IS NULL OR attendance = 'A' THEN NULL
   '\\bISNULL\\s*\\(\\s*(?:\\w+\\s*\\.\\s*)?comprehension\\s*\\)\\s*(?:THEN\\s+NULL\\b|,\\s*NULL\\b)',
   '\\bNOT\\s+ISNULL\\s*\\(\\s*(?:\\w+\\s*\\.\\s*)?comprehension\\s*\\)',
 ].join('|'), 'i');
@@ -132,9 +140,20 @@ function withList(node, ctes) {
 // A condition's words with its brackets put back, except subqueries: a filter inside IN (...) or EXISTS (...) is
 // about other rows, not the rows being averaged.
 const condText = (node, flat = node.flat) => flat.replace(/\(#(\d+)\)/g, (_, n) => (isSelect(node.parts[n]) ? '(#)' : `(${condText(node.parts[n])})`));
-// Whether a subquery or WITH table can bring comprehension_score with it: it names the column, or selects *.
-// (*, or alias.* among other columns: SELECT s.city, r.*)
-const bringsScore = (source) => score.test(source.text) || /\bSELECT\s+(?:DISTINCT\s+)?(?:[^;]*,\s*)?(?:\w+\s*\.\s*)?\*/i.test(source.flat);
+// Whether a subquery or WITH table can bring comprehension_score with it: it names the column, or selects * (or
+// alias.* among other columns: SELECT s.city, r.*) over rows that hold it: raz_assessment_data inside it, or a WITH
+// table that brings it. A * over city or attendance brings no score (re-check, 11 Dec 2026: such a WITH table
+// beside a correctly filtered one was flagged).
+const STAR = /\bSELECT\s+(?:DISTINCT\s+)?(?:[^;]*,\s*)?(?:\w+\s*\.\s*)?\*/i;
+function bringsScore(source, ctes = new Map(), seen = new Set()) {
+  if (score.test(source.text)) return true;
+  if (!STAR.test(source.flat)) return false;
+  if (/\braz_assessment_data\b/i.test(source.text)) return true;
+  for (const [name, def] of ctes) {
+    if (!seen.has(name) && new RegExp(`\\b${name}\\b`, 'i').test(source.text) && bringsScore(def, ctes, new Set([...seen, name]))) return true;
+  }
+  return false;
+}
 let steps = 0; // work done for one query; a query that would take too long to read is not judged (razAveragesZeros)
 
 // Whether one SELECT (flat: its own level, one side of a UNION) reads only rows where comprehension is not NULL.
@@ -156,7 +175,7 @@ function assessedOnly(flat, node, ctes, seen) {
   for (const [name, def] of ctes) {
     if (!seen.has(name) && new RegExp(`(?:^|\\b(?:STRAIGHT_)?JOIN|,)\\s*${name}\\b`, 'i').test(from)) sources.push([def, new Set([...seen, name])]);
   }
-  const supplying = sources.filter(([source]) => bringsScore(source));
+  const supplying = sources.filter(([source]) => bringsScore(source, ctes));
   return supplying.length > 0 && supplying.every(([source, sn]) => selectsAssessedOnly(source, ctes, sn));
 }
 

@@ -68,15 +68,15 @@ const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|GR
 // Also masked, the same day after review: digits alone in a text column whose name has "account" in it
 // (maskBudgetRows). gl_account_codes.account_number is a six-digit ledger code, except on four inactive bank and
 // card ledgers, where it holds a 9- to 15-digit number with no letters around it. The driver says which columns are
-// text (a character set other than binary, 63) and their own name even under an alias, so amounts, which are
-// DECIMAL, and the six-digit codes stay as they are.
+// text (a character set other than binary, 63) and their own name even under an alias, so amounts and the
+// six-digit codes stay as they are.
 // Also masked, after the second review the same day: the numbers themselves wherever they turn up. A query that cut
 // the number out of the name (SUBSTRING_INDEX(Account_Grouped, ' : ', -1), which the model wrote three times on
 // 10 Dec 2026), turned it into a number (CAST ... AS UNSIGNED), or put it in an error message got it back whole,
 // and the 7- and 8-digit deposit numbers (105 active ledgers in gl_account_codes) were never masked at all. So the
 // numbers are read from the account-name columns (budgetAccountNumbers, kept an hour) and every whole run of digits
-// equal to one of them is masked in any text, number, JSON value or error message. Amounts (DECIMAL) are left
-// alone. If the list cannot be read, every run of 9 to 18 digits in text is masked, letters or not, and every whole
+// equal to one of them is masked in any text, number, JSON value or error message. Amounts are left alone: Budget's
+// are DOUBLE, and a figure with a fraction never equals an account number. If the list cannot be read, every run of 9 to 18 digits in text is masked, letters or not, and every whole
 // number of that length. This is a backstop for the ways a question is ordinarily answered, not a lock: a query
 // built to get round it (digits spread apart, reversed, or split in pieces) is not caught. RULES.md says never to
 // show these numbers; this is what holds when that rule is missed.
@@ -85,7 +85,7 @@ const LONG_DIGITS = /(?<!\d)\d{9,18}(?!\d)/g;
 const KNOWN_RUN = /(?<!\d)\d{7,18}(?!\d)/g;
 const HAS_LETTER = /\p{L}/u;
 const BINARY_CHARSET = 63;
-const DECIMAL_TYPES = new Set([0, 246]); // DECIMAL and NEWDECIMAL: the amounts
+const JSON_TYPE = 245;
 const ACCOUNT_NAME = /account/i;
 const hide = (d) => 'xxxx' + d.slice(-4);
 const maskDigits = (s) => s.replace(LONG_DIGITS, hide);
@@ -128,12 +128,14 @@ function maskNumber(v, known) {
   if (!m) return v;
   return (list ? isKnown(m[1], list) : m[1].length >= 9) ? hide(m[1]) : v;
 }
-// Any value: text, a number, or parsed JSON (JSON_ARRAYAGG, JSON_OBJECTAGG: keys too). Dates and binary values stay.
+// Any value: text, a number, or parsed JSON (JSON_ARRAYAGG, JSON_OBJECTAGG: keys too). Dates stay; a binary value
+// (CAST(... AS BINARY)) stays unless its text holds a number to mask, and then it comes back as that text, masked.
 function maskDeep(v, known) {
   if (typeof v === 'string') return maskText(v, known);
   if (typeof v === 'number' || typeof v === 'bigint') return maskNumber(v, known);
   if (Array.isArray(v)) return v.map((x) => maskDeep(x, known));
-  if (v && typeof v === 'object' && !(v instanceof Date) && !Buffer.isBuffer(v)) {
+  if (Buffer.isBuffer(v)) { const t = v.toString('latin1'); const m = maskText(t, known); return m === t ? v : m; }
+  if (v && typeof v === 'object' && !(v instanceof Date)) {
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskText(k, known), maskDeep(x, known)]));
   }
   return v;
@@ -142,7 +144,9 @@ function maskDeep(v, known) {
 // The account and deposit numbers, read from the columns that hold them: every run of 7 to 18 digits in them. On
 // 11 Dec 2026 these were the only text columns of Budget with runs of 7 or more digits, apart from voucher numbers
 // (expense_new.Voucher_Document_Number, left alone unless they hold letters, as before). Kept an hour; when reading
-// fails, the last list (or none) is used and reading is tried again after a minute.
+// fails, the last list (or none) is used and reading is tried again after a minute. A new read is added to the last
+// list, never put in its place: one table that fails or is empty while it is reloaded would otherwise shrink the
+// list for an hour (re-check, 11 Dec 2026).
 const ACCOUNT_SOURCES = [['expense_new', 'Account_Grouped'], ['expense_new', 'GL'],
   ['gl_account_codes', 'name'], ['gl_account_codes', 'display_name'], ['gl_account_codes', 'account_number']];
 const NUMBERS_TTL_MS = 60 * 60 * 1000;
@@ -171,7 +175,7 @@ export async function budgetAccountNumbers(database) {
   if (!fresh && !accountNumbers.loading && now - accountNumbers.failedAt >= NUMBERS_RETRY_MS) {
     accountNumbers.loading = readAccountNumbers(database)
       .then((set) => {
-        if (set.size) accountNumbers = { set, at: Date.now(), failedAt: 0, loading: null };
+        if (set.size) accountNumbers = { set: accountNumbers.set ? new Set([...accountNumbers.set, ...set]) : set, at: Date.now(), failedAt: 0, loading: null };
         else accountNumbers = { ...accountNumbers, failedAt: Date.now(), loading: null };
       })
       .catch(() => { accountNumbers = { ...accountNumbers, failedAt: Date.now(), loading: null }; });
@@ -182,8 +186,8 @@ export async function budgetAccountNumbers(database) {
 }
 
 // Rows of a Budget result, masked as above. fields (mysql2's column details) say which columns are text (a character
-// set other than binary, 63), which hold amounts (DECIMAL) and what a column was called before an alias; known is
-// the list from budgetAccountNumbers (null: none could be read). Pure.
+// set other than binary, 63), which are JSON and what a column was called before an alias; known is the list from
+// budgetAccountNumbers (null: none could be read). Pure.
 export function maskBudgetRows(rows, fields = [], known = null) {
   const byName = new Map((fields || []).map((f) => [f.name, f]));
   const cell = (k, v) => {
@@ -193,7 +197,10 @@ export function maskBudgetRows(rows, fields = [], known = null) {
     if (f.characterSet !== BINARY_CHARSET) {
       return typeof v === 'string' ? maskText(v, known, ACCOUNT_NAME.test(`${f.orgName || ''} ${f.name || ''}`)) : maskDeep(v, known);
     }
-    if (DECIMAL_TYPES.has(f.columnType ?? f.type)) return v; // an amount
+    // Binary character set: numbers (DECIMAL included: CAST(... AS DECIMAL(20,0)) returned the numbers whole until
+    // the re-check of 11 Dec 2026, while Budget's amounts are DOUBLE), dates, and JSON from a result MySQL builds
+    // first (DISTINCT, a CTE or derived table with GROUP BY), which the driver still parses into an object.
+    if (f.columnType === JSON_TYPE || (v && typeof v === 'object')) return maskDeep(v, known);
     return typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' ? maskNumber(v, known) : v;
   };
   return rows.map((row) => {

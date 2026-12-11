@@ -3,7 +3,7 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, groupedColumnsIn, smallGroupGuardMissing, blankStrings, hasSqlComment, withheldTables, withheldDatabases, accessKey } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, groupedColumnsIn, smallGroupGuardMissing, qualifierBefore, blankStrings, hasSqlComment, withheldTables, withheldDatabases, accessKey } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { dbLabel } from '../../dbLabels.js';
 import { financeProjects, scopeFinanceSql } from '../../financeAccess.js';
@@ -97,7 +97,6 @@ const withoutQuoted = (sql) => sql.replace(/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|
 // may be printed. Checks the chat's database and those linked to it, like enforceVisibility. The example keeps the
 // table prefix the query gave the amount (i.total_amount): each table with these amounts has its own employee_code,
 // and so does consultant_engagements, so a bare employee_code fails as ambiguous in a join.
-const PREFIX_RE = /(?:`([^`]+)`|([A-Za-z0-9_$]+))\s*\.\s*`?$/;
 async function unprintedTableNote(ctx, sql) {
   for (const db of [ctx.database, ...(await linkedDatabases(ctx.user, ctx.database))]) {
     const miss = smallGroupGuardMissing(db, sql);
@@ -105,11 +104,17 @@ async function unprintedTableNote(ctx, sql) {
     const { unit, counter } = miss.rule;
     const plain = blankStrings(sql);
     const agg = insideAggregate(plain, miss.at);
-    const p = PREFIX_RE.exec(sql.slice(0, miss.at));
-    const prefix = p ? `${p[1] || p[2]}.` : '';
+    const q = qualifierBefore(sql, miss.at);
+    const prefix = q ? `${q}.` : '';
     const figure = `ROUND(${agg && agg !== 'COUNT' ? agg : 'SUM'}(${prefix}${miss.column}))`;
     const guard = `CASE WHEN COUNT(DISTINCT ${prefix}${counter}) < 5 THEN 'fewer than 5' ELSE ${figure} END`;
     const after = `Run the query again that way (and show_table) to print it, and do not quote figures from this result: it still shows the small groups.`;
+    if (miss.counted !== undefined) {
+      // A guard that counts another table's consultants (or sits around a subquery): say what to count.
+      const example = prefix ? guard : `CASE WHEN COUNT(DISTINCT i.${counter}) < 5 THEN 'fewer than 5' ELSE ROUND(SUM(i.${miss.column})) END, with i the alias of the table the amount comes from`;
+      return `This table was not printed. Its 'fewer than 5' test must count the ${unit} who have these amounts: COUNT(DISTINCT ...) of ${counter} with the same table prefix as ${miss.column}, with the amount written directly inside that CASE, not in a subquery, for example ${example}. ` +
+        `Counted from another table${miss.counted ? ` (${miss.counted}.${counter})` : ''}, a group can count 5 or more while fewer than 5 of them have these amounts. ${after}`;
+    }
     if (miss.conditional) {
       return `This table was not printed. It takes ${miss.column} over part of each group inside the aggregate (SUM(CASE WHEN …), SUM(IF(…)), a column per month or status), and that part can hold fewer than 5 ${unit} even when the whole group holds more. ` +
         `Put the condition in WHERE instead, or write the table long: one row per group and month (or status), GROUP BY both, with each figure as ${guard}. ${after}`;
