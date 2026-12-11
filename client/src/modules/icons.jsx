@@ -18,7 +18,7 @@ const SHAPES = {
   page: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M2.5 7h15M5 5.3h.01M7 5.3h.01M5.5 10h6M5.5 14v-1.5M8.5 14v-2.5M11.5 14v-1.8" /></>,
   // three linked dots: share with other people (the Share button in the chat header)
   share: <><circle cx="14.8" cy="4.6" r="2.2" /><circle cx="5.2" cy="10" r="2.2" /><circle cx="14.8" cy="15.4" r="2.2" /><path d="M7.2 9l5.6-3.3M7.2 11l5.6 3.3" /></>,
-  // a cog: Settings (the gear in the header and beside the person's name). Drawn on a 24-unit grid, so scaled.
+  // a cog: Settings (beside the person's name in the sidebar). Drawn on a 24-unit grid, so scaled.
   gear: <g transform="scale(.8333)" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></g>,
   // a push pin
   pin: <path d="M12.2 2.8l5 5-2.1.6-2.6 2.6.3 3.6-1.5 1.5-3.2-3.2-4.3 4.3M8.2 12.9L5 9.7l1.5-1.5 3.6.3 2.6-2.6z" />,

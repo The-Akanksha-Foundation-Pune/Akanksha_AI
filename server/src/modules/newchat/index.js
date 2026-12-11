@@ -1,3 +1,6 @@
+// Since 11 Dec 2026 (user report: "What is the students number in Pune" in a chat fixed on Budget got a refusal
+// and no button) the model also calls it when no rule covers the question but it plainly belongs to other
+// records; the database may then be empty and the app's Auto picker chooses.
 // New-chat hand-off (user request, 8 Dec 2026). When the rules send a question to records this chat does not
 // open (staff, consultants, alumni, visits, RAZ), Prism says so and asks the person to ask again in a new chat.
 // suggest_new_chat gives that request a shape the app can act on: a button under the answer that opens a new
@@ -74,6 +77,8 @@ async function noAccessNote(name, ctx) {
     'Do not call suggest_new_chat again, and run no query for that question. ' +
     'Write one or two plain sentences telling them that Prism cannot answer that question for them, without naming any database, and follow any note in your instructions about their access. ' +
     (finance ? 'It is a budget, spending or finance question and their Kaleidoscope Finance access does not cover it: say that finance questions in Prism follow their Kaleidoscope Finance access, which the Finance team can grant. ' : '') +
+    // After queries (one part of a two-part question answered here), the person is still owed that answer.
+    (ctx.queriesRun ? 'You have already run queries in this turn: first write the full answer to the part this chat can answer, then those sentences about the other part. ' : '') +
     'If you already asked them to ask again in a new chat, say that a new chat would not help. ' +
     'Write it so it reads on its own: do not refer to anything "above".';
 }
@@ -84,22 +89,29 @@ export default {
 
   prompt: () => [{
     text:
-      'New chat hand-off. When the rules tell you to ask the person to ask again in a new chat because the question belongs to records this chat does not open, ' +
-      'write one or two plain sentences saying which records answer it, then call suggest_new_chat with the question to ask there and the database the rules name for it. ' +
+      'New chat hand-off. When a question is about Akanksha\'s records but belongs to records this chat does not open ' +
+      '(the rules tell you to ask the person to ask again in a new chat, or the question is plainly about other data than this database holds: ' +
+      'for example student numbers, attendance, assessment marks, staff or tickets asked in a budget chat), ' +
+      'write one or two plain sentences saying which records answer it, then call suggest_new_chat with the question to ask there. ' +
+      'Give the database the rules name for it; when no rule names one, give an empty database and the app chooses. ' +
+      'Never end such an answer by telling the person to ask elsewhere without the call: the button is how they get there. ' +
+      'Call it before any query, as the only thing you do in the turn. When a question has one part this chat can answer and one it cannot, do not call it: answer the first part and say in words where the other belongs. ' +
+      'The hand-off comes before any clarifying question: never use ask_user for a question that belongs to other records (for example which POC is meant, asked outside the donor records). ' +
+      'Do not call it for a question that is outside what Prism covers altogether, or for data this person has not been given access to. ' +
       'The app shows a button under your answer that starts that new chat and asks the question, so do not tell the person to retype it. ' +
       'Write the question the way the person would, complete on its own: keep their words, and fold in any detail from earlier turns that it depends on. ' +
-      'Do not call it for any other reason. Write nothing after the call, unless its result says the person cannot open those records: then write what the result asks for.',
+      'Write nothing after the call, unless its result asks you to write something: then write what it asks for.',
   }],
 
   tools: [{
     definition: {
       name: 'suggest_new_chat',
-      description: 'Offer the person a button that starts a new chat on the database the rules name and asks the question there. Use only when the rules say to ask again in a new chat. Ends the turn, unless the result says the person cannot open those records.',
+      description: 'Offer the person a button that starts a new chat on the database the rules name and asks the question there. Use when the question belongs to records this chat does not open. Ends the turn, unless the result asks for a written reply.',
       input_schema: {
         type: 'object',
         properties: {
           question: { type: 'string', description: 'The question to ask in the new chat, complete on its own, in the person\'s words, e.g. "List of the Donor Relations team".' },
-          database: { type: 'string', description: 'The database the rules name for this question, e.g. AFDW.' },
+          database: { type: 'string', description: 'The database the rules name for this question, e.g. AFDW. Empty when no rule names one: the app then chooses.' },
         },
         required: ['question', 'database'],
         additionalProperties: false,
@@ -120,6 +132,11 @@ export default {
         // answer reuse (chats module), since it depends on the person's access, which can change.
         (ctx.extras ||= {}).noAccess = true;
         return { content: ctx.newChatRefused };
+      }
+      // A hand-off ends the turn. After queries have run, the person is owed the answer to the part this chat
+      // can answer: a two-part question once ended on a working note instead (11 Dec 2026).
+      if (ctx.queriesRun) {
+        return { content: 'No button was shown, because you have already run queries in this turn. Write the full answer to the part this chat can answer, then say in one sentence which records hold the other part and that the person can ask it in a new chat.' };
       }
       const newChat = { question, database };
       (ctx.extras ||= {}).newChat = newChat;
