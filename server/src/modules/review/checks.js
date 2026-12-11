@@ -26,6 +26,11 @@ export const RULE_CHECKS = [
     detail: 'Read orgwise_budget. RULES.md: budget figures come from the donor table.',
   },
   {
+    kind: 'rule_budget_type_filter',
+    test: ({ sql, database }) => database === 'Budget' && budgetTypeDropsYear(sql),
+    detail: "Left the grand-total row of expense_new out with a filter on Type (Type <> 'Overall Total' or the like). Type is blank on every row from April 2026, so that filter drops all of FY 2026-27. RULES.md: that row has no date, account group, GL, donor or cost centre, so a filter on any of those leaves it out.",
+  },
+  {
     kind: 'rule_visits_helpdesk',
     test: ({ question, database }) => database === 'IT_helpdesk' && /\bvisit/i.test(question || ''),
     detail: 'A question about visits was answered with queries on IT_helpdesk (tickets). RULES.md: visits are in tether_forms.it_visit_submissions; from another database, run no query and ask for a new chat.',
@@ -36,6 +41,22 @@ export const RULE_CHECKS = [
     detail: 'Read the old consultant_* copies in AFDW. RULES.md: consultant questions are answered from consultant_mgmt.',
   },
 ];
+
+// ---------------------------------------------------------------------------------------------------------
+// The grand-total row of Budget's expense_new left out with a filter on Type (rule_budget_type_filter, 11 Dec 2026).
+// Type is recorded up to March 2026 only, so Type <> 'Overall Total' is NULL, not true, for every row from April
+// 2026: 14 of 217 Budget queries wrote it on 10 Dec 2026, and 8 of them returned nothing. A form that keeps the
+// blank rows (Type IS NULL OR ..., COALESCE or IFNULL around Type, the NULL-safe <=>) is not flagged. Comments are
+// dropped, quoted text is kept: the test is on the words 'Overall Total'.
+const TYPE_DROPS = /\bType`?\s*(?:<>|!=)\s*'Overall Total'|\bNOT\s*\(\s*(?:`?\w+`?\s*\.\s*)?`?Type`?\s*=\s*'Overall Total'\s*\)|\bType`?\s+NOT\s+(?:IN\s*\([^)]*'Overall Total'|LIKE\s+'Overall)/i;
+const TYPE_BLANK_KEPT = /\bType`?\s+IS\s+NULL\b|\b(?:COALESCE|IFNULL)\s*\(\s*(?:`?\w+`?\s*\.\s*)?`?Type\b|<=>/i;
+const withoutComments = (sql) => String(sql || '').replace(
+  /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`|\/\*[\s\S]*?\*\/|--(?=\s|$)[^\n]*|#[^\n]*/g,
+  (m) => (/^['"`]/.test(m) ? m : ' '));
+function budgetTypeDropsYear(sql) {
+  const text = withoutComments(sql);
+  return /\bexpense_new\b/i.test(text) && TYPE_DROPS.test(text) && !TYPE_BLANK_KEPT.test(text);
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // RAZ comprehension averaged with the placeholder zeros (rule_raz_comprehension).

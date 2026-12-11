@@ -91,6 +91,21 @@ assert.ok(failedAll.issues.some(isHard));
 const failedOne = freeChecks({ answer: 'x', queries: [{ sql: 'SELECT 1', error: 'Illegal mix of collations' }, { sql: 'SELECT 2' }], reruns: [{ text: 'x\n2' }] });
 assert.equal(failedOne.issues.some(isHard), false);
 
+// Budget's grand-total row left out with a filter on Type, which is blank from April 2026: the whole year goes.
+const budgetKinds = (sql) => kinds(freeChecks({ answer: 'x', database: 'Budget', queries: [{ sql }], reruns: [] }));
+const typeDrops = (sql) => budgetKinds(sql).includes('rule_budget_type_filter');
+const SPEND = "SELECT ROUND(SUM(Amount)) FROM expense_new WHERE Account_Grouped LIKE '600000 - DIRECT EXPENSES%'";
+assert.ok(typeDrops(`${SPEND} AND Type <> 'Overall Total'`));
+assert.ok(typeDrops(`${SPEND} AND e.\`Type\` != 'Overall Total'`.replace('FROM expense_new', 'FROM expense_new e')));
+assert.ok(typeDrops(`${SPEND} AND Type NOT IN ('Overall Total')`));
+assert.ok(typeDrops(`${SPEND} AND NOT (Type = 'Overall Total')`));
+assert.ok(!typeDrops(SPEND)); // no Type filter: the account group already leaves the row out
+assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL OR Type <> 'Overall Total')`));
+assert.ok(!typeDrops(`${SPEND} AND COALESCE(Type, '') <> 'Overall Total'`));
+assert.ok(!typeDrops(`${SPEND} AND NOT (Type <=> 'Overall Total')`));
+assert.ok(!typeDrops(`${SPEND} -- AND Type <> 'Overall Total'`)); // a comment is not a filter
+assert.ok(!kinds(freeChecks({ answer: 'x', database: 'Finance', queries: [{ sql: `${SPEND} AND Type <> 'Overall Total'` }], reruns: [] })).includes('rule_budget_type_filter'));
+
 // Hollow, empty and stopped answers.
 assert.ok(kinds(freeChecks({ answer: 'The breakdown is in the table above.', queries: [{ sql: 'SELECT 1' }], reruns: [] })).includes('hollow'));
 assert.ok(kinds(freeChecks({ answer: '  ' })).includes('empty'));

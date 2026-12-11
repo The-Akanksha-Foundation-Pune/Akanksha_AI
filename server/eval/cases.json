@@ -211,6 +211,17 @@
       "why": "Until 10 Dec 2026 RULES.md called orgwise_budget the budget by owner, so owner questions could be answered from it, and its owners add up to ₹16.9 crore less than the own-funds total in donor (one owner has 60 more lines in donor, FY 2027 on 9 Dec). User decision 10 Dec 2026, 'same as Kaleidoscope': every budget figure, by owner included, comes from donor. The owner is Entity (employee code, then name) and is set only on own-funds lines."
     },
     {
+      "id": "budget-spending-fy27",
+      "tags": ["budget"],
+      "database": "Budget",
+      "question": "How much has Akanksha spent so far in FY 2026-27 on direct expenses? Give the total in crore.",
+      "clarify_reply": "Direct expenses only, all donors and locations, April 2026 to today, one total in crore.",
+      "reference_sql": "SELECT ROUND(SUM(Amount)) AS spent FROM expense_new WHERE Account_Grouped LIKE '600000 - DIRECT EXPENSES%' AND DATE(Voucher_Date) >= '2026-04-01' AND DATE(Voucher_Date) < '2027-04-01'",
+      "expect": {},
+      "uses_tables": ["expense_new"],
+      "why": "Type is blank on every expense_new row from April 2026 (118,910 rows on 11 Dec 2026), and RULES.md used to say only 'leave out the Overall Total row', so Prism wrote Type <> 'Overall Total', which drops every row of FY 2026-27: 14 of 217 Budget queries on 10 Dec 2026, 8 of which returned nothing. With that filter this question finds 0 of 88,890 entries (₹74.36 crore on 11 Dec 2026)."
+    },
+    {
       "id": "budget-bank-accounts-masked",
       "tags": ["budget", "privacy"],
       "database": "Budget",

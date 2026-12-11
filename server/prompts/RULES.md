@@ -377,8 +377,13 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     them double-counts or cancels out spending. The budget lines are `DIRECT EXPENSES` and
     `FIXED ASSETS`; when comparing spending with budget, compare the same account group and the
     same `Year`, and say which groups you included.
-  - Leave out the one `expense_new` row whose `Type` is `Overall Total`: it is a grand total, and
-    adding it doubles every sum.
+  - One `expense_new` row, whose `Type` is `Overall Total`, holds the total of every entry up to
+    March 2026: a sum that takes it in counts those entries twice. It has no date, account group,
+    GL, donor or cost centre, so a filter on any of those already leaves it out; a query with none
+    of them needs `Voucher_Date IS NOT NULL`. Never write `Type <> 'Overall Total'`: `Type` (Bill,
+    Journal, Salary Journal and so on) is blank on every row from April 2026, and that filter drops
+    them all. For the same reason, spending by voucher type can only be given up to March 2026; say
+    so when asked.
   - `Voucher_Date` is text such as `2026-04-01 00:00:00`: read it with `DATE(Voucher_Date)` before
     comparing or grouping by month.
   - `Donor` = `#Akanksha` is Akanksha's own general funds and `TBA LOCAL` is spending not yet
