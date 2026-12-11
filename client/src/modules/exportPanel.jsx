@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import SheetGrid from './sheetGrid.jsx'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import PrismSpinner from './PrismSpinner.jsx'
@@ -147,29 +148,6 @@ function DocPreview({ title, question, markdown }) { // question '' = the block 
   )
 }
 
-function SheetPreview({ sheets }) {
-  const [tab, setTab] = useState(0)
-  const sheet = sheets[Math.min(tab, sheets.length - 1)]
-  if (!sheet) return <div className="xp-empty">This answer has no table or text to put in a sheet.</div>
-  const cols = Math.max(1, ...sheet.rows.map((r) => r.length))
-  const letter = (i) => String.fromCharCode(65 + (i % 26))
-  return (
-    <div className="xp-sheet">
-      <div className="xp-scroll">
-        <table className="xp-grid">
-          <thead><tr><th />{Array.from({ length: cols }, (_, i) => <th key={i}>{letter(i)}</th>)}</tr></thead>
-          <tbody>
-            {sheet.rows.map((r, i) => (
-              <tr key={i} className={i === 0 ? 'head' : ''}><th>{i + 1}</th>{Array.from({ length: cols }, (_, c) => <td key={c}>{r[c] ?? ''}</td>)}</tr>
-            ))}
-          </tbody>
-        </table>
-        {sheet.total > sheet.rows.length && <p className="xp-more">Showing the first {sheet.rows.length - 1} rows of {sheet.total - 1}. The file has them all.</p>}
-      </div>
-      <div className="xp-tabs">{sheets.map((s, i) => <button key={i} type="button" className={i === tab ? 'on' : ''} onClick={() => setTab(i)}>{s.name}</button>)}</div>
-    </div>
-  )
-}
 
 const numericCell = (value) => value === '' || value == null || /^[-+]?[\d,]*\.?\d+%?$/.test(String(value))
 
@@ -404,9 +382,9 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
       <div className="page-panel" role="dialog" aria-label={`${KIND_LABEL[kind]} made from an answer`}>
         <div className="page-panel-bar">
           <strong>{KIND_LABEL[kind]}</strong>
-          <span className="page-panel-note small">
+          <span className="page-panel-note small" title={error || note || doc.title || ''}>
             {error ? <span className="error-text">{error}</span>
-              : note || (loading ? 'Making it…' : kind === 'page' ? (page?.shared ? 'Shared by link · kept in Artifacts' : 'A snapshot of the answer, not live data. Kept in Artifacts.') : 'A preview of the file. Nothing is saved until you download it.')}
+              : note || (loading ? 'Making it…' : kind === 'page' ? (page?.shared ? 'Shared by link · kept in Artifacts' : 'A snapshot of the answer, not live data. Kept in Artifacts.') : kind === 'xlsx' ? `${doc.title || 'Workbook'} · A preview. Nothing is saved until you download it.` : 'A preview of the file. Nothing is saved until you download it.')}
           </span>
           {source && <button type="button" className={`action-btn${chatOpen ? ' on' : ''}`} onClick={() => setChatOpen((o) => !o)} title="Ask for changes in a small chat">✎ Redesign</button>}
           {kind === 'page' && page && (page.shared
@@ -422,7 +400,7 @@ export default function ExportPanel({ kind, source, initialPage, onClose, onKept
             {!loading && view && (
               kind === 'page' ? <iframe className="page-panel-frame" title={page.name} ref={frame} sandbox="allow-scripts allow-modals" srcDoc={page.html} />
                 : kind === 'pdf' ? <iframe className="page-panel-frame" title="PDF preview" src={view.pdf} />
-                  : kind === 'xlsx' ? <SheetPreview sheets={view.sheets} />
+                  : kind === 'xlsx' ? <SheetGrid sheets={view.sheets} header />
                     : kind === 'pptx' ? <SlidePreview slides={view.slides} colors={view.colors} pictures={pictures} />
                       : kind === 'docx' && view.docx ? <DocxBlob blob={view.docx} />
                         : <DocPreview title={doc.title || source?.title} question={doc.showQuestion === false ? '' : source?.question} markdown={view.markdown} />
