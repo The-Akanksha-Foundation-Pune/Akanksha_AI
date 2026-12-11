@@ -25,6 +25,13 @@ assert.ok(!sqlKinds('SELECT COUNT(*) FROM historical_employees').includes('rule_
 assert.ok(sqlKinds('SELECT MAX(relieving_date) FROM historical_employees').includes('rule_text_dates'));
 assert.ok(!sqlKinds("SELECT MAX(STR_TO_DATE(relieving_date, '%d-%b-%Y')) FROM historical_employees").includes('rule_text_dates'));
 
+// Budget figures from donor (doubled FY 2027 rows); orgwise_budget and a Donor column are fine.
+const budgetKinds = (sql) => kinds(freeChecks({ answer: 'x', database: 'Budget', queries: [{ sql }], reruns: [] }));
+assert.ok(budgetKinds("SELECT SUM(Amount) FROM donor WHERE Year = 'FY 2027'").includes('rule_budget_table'));
+assert.ok(budgetKinds('SELECT SUM(Amount) FROM `Budget`.`donor`').includes('rule_budget_table'));
+assert.ok(!budgetKinds("SELECT SUM(Amount) FROM orgwise_budget WHERE Year = 'FY 2027'").includes('rule_budget_table'));
+assert.ok(!budgetKinds("SELECT Donor, SUM(Amount) FROM expense_new WHERE Donor = '#Akanksha' GROUP BY Donor").includes('rule_budget_table'));
+
 // Visits asked in a helpdesk chat, even with no query.
 assert.ok(kinds(freeChecks({ answer: 'x', question: 'Which schools had no IT visit?', database: 'IT_helpdesk' })).includes('rule_visits_helpdesk'));
 

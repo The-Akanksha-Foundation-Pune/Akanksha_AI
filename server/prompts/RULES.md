@@ -282,18 +282,24 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - In the Auto choice of database, a finance question never goes to another database because the
     finance ones are missing.
 
-- **Budget.** Budget figures (the budget for a year, per donor, for #Akanksha's own funds, per budget
-  owner, for a cost centre or account, and funded versus unfunded) are answered from the `donor`
-  table in the `Budget` database. Never use `orgwise_budget`, not even for the budget by owner: it
-  gives a different total for the same year (on 9 Dec 2026, #Akanksha FY 2027 was ₹118.0 crore there
-  and ₹134.9 crore in `donor`).
+- **Budget.** Every budget question (the budget for a year, for a cost centre, account or budget
+  owner, and how much of it has been used) is answered from the `orgwise_budget` table in the
+  `Budget` database. Do not use the `donor` table for budget figures: it gives a different total
+  for the same year, and since a reload on 10 Dec 2026 it holds every FY 2027 line twice.
+  - `orgwise_budget` is the budget of Akanksha's own funds only: every row has `Donor` =
+    `#Akanksha`. It is split by `Account`, `Cost_Center` and budget owner (`Entity`), and its
+    account groups are `DIRECT EXPENSES` and `FIXED ASSETS`.
+  - It holds no budget for any outside donor. When a question asks for an outside donor's budget,
+    or for funded against unfunded, say that the budget Prism reads covers Akanksha's own funds
+    only, and do not look for the donor's budget in another table.
+  - `Donor_Custom_Segment` carries one label on every row (for FY 2027, "Reivised Budget 24_25").
+    Do not read the year or the version of the budget from it: the year is in `Year`.
   - Financial years are stored by the year they end: "FY 2027" is April 2026 to March 2027, so
     "FY 2026-27" or "FY 26-27" means `Year = 'FY 2027'`. Say which year label you used.
   - `#Akanksha` is Akanksha's own funds, not an outside donor.
   - The **budget owner** is the person in `Entity`: an employee code, then the name (write the name).
-    Owners are recorded only on own-funds lines. For the budget by owner, group the
-    `Donor = '#Akanksha'` lines by `Entity`, so the owners add up to the own-funds total, and say
-    that the breakdown covers own funds only: on donor-funded lines `Entity` names the donor.
+    For the budget by owner, group `orgwise_budget` by `Entity`; the owners add up to the
+    own-funds total. Say that the breakdown covers own funds only.
   - Spending (`expense_new`) has no owner column. If asked for spending by owner, say it is not
     recorded that way.
 
@@ -363,11 +369,10 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   how much of a budget is used (overall, or by donor, cost centre, account or location) are
   answered from the `Budget` database. Vouchers, their approvals and vendor payments stay with
   `Finance`.
-  - `donor` holds the budget lines by donor (own-funds lines also carry the budget owner), and
-    `expense_new` every accounting entry from April 2025, one row per voucher line. Every budget
-    figure, by owner included, comes from `donor`; `orgwise_budget` is never used (see the Budget
-    rule above). `budget_etl_metadata` records when the figures were last loaded: say how recent
-    they are.
+  - `orgwise_budget` holds the budget (Akanksha's own funds, by budget owner; see the Budget rule
+    above) and `expense_new` every accounting entry from April 2025, one row per voucher line.
+    `donor` is not used for budget figures. `budget_etl_metadata` records when the figures were
+    last loaded: say how recent they are.
   - **Years are labelled by the year they end**: `Year` = `FY 2027` is April 2026 to March 2027,
     that is FY 2026-27, and `FY 2026` is FY 2025-26. This is one year apart from `fy` in
     `dr_workspace`, where FY 2026-27 is `2026`. Always write a year as "FY 2026-27".
@@ -376,7 +381,12 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
     and advances, deposits, investments, incomes) are payments and balance-sheet entries: adding
     them double-counts or cancels out spending. The budget lines are `DIRECT EXPENSES` and
     `FIXED ASSETS`; when comparing spending with budget, compare the same account group and the
-    same `Year`, and say which groups you included.
+    same `Year`, and say which groups you included. The budget is Akanksha's own funds only, but
+    `expense_new` records spending mostly against outside donors and `TBA LOCAL` (in FY 2026-27
+    only about ₹0.5 crore of direct expenses is tagged `#Akanksha`), so own-funds spending cannot
+    be picked out. When asked how much of the budget is used, give the budget and the spending
+    as two figures, say that the budget covers own funds only while the spending covers every
+    donor, and do not work out a percentage used.
   - Leave out the one `expense_new` row whose `Type` is `Overall Total`: it is a grand total, and
     adding it doubles every sum.
   - `Voucher_Date` is text such as `2026-04-01 00:00:00`: read it with `DATE(Voucher_Date)` before

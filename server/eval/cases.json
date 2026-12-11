@@ -190,25 +190,25 @@
     },
     {
       "id": "budget-akanksha-fy27",
-      "tags": ["budget", "awaiting-finance"],
+      "tags": ["budget"],
       "database": "Budget",
       "question": "What is the total #Akanksha (own funds) budget for FY 2026-27?",
-      "reference_sql": "SELECT ROUND(SUM(Amount)) AS akanksha_budget FROM donor WHERE Year = 'FY 2027' AND Donor = '#Akanksha'",
+      "reference_sql": "SELECT ROUND(SUM(Amount)) AS akanksha_budget FROM orgwise_budget WHERE Year = 'FY 2027' AND Donor = '#Akanksha'",
       "expect": {},
-      "uses_tables": ["donor"],
-      "avoids_tables": ["orgwise_budget"],
-      "why": "FY 2026-27 is stored as 'FY 2027'. donor gives ₹134.9 crore for #Akanksha FY 2027 and orgwise_budget ₹118.0 crore (9 Dec 2026), and Prism used to read orgwise_budget. The user decided on 9 Dec 2026 that budget figures come from donor (RULES.md, Budget), and on 10 Dec 2026 'same as Kaleidoscope', whose budget figures all come from donor. The finance team was also asked which table is official; if they name orgwise_budget, change RULES.md and the budget cases together."
+      "uses_tables": ["orgwise_budget"],
+      "avoids_tables": ["donor"],
+      "why": "FY 2026-27 is stored as 'FY 2027'. Budget figures come from orgwise_budget (user decision, 11 Dec 2026: ₹118.0 crore for #Akanksha FY 2027), reversing the 10 Dec 'same as Kaleidoscope' decision for donor. On 11 Dec Prism answered ₹269.8 crore from donor, whose FY 2027 lines have been stored twice since the 10 Dec reload (₹134.9 crore counted once). donor counted once is ₹16.9 crore higher than orgwise_budget: one owner has 60 more lines there."
     },
     {
       "id": "budget-by-owner-fy27",
-      "tags": ["budget", "awaiting-finance"],
+      "tags": ["budget"],
       "database": "Budget",
       "question": "How is the own-funds (#Akanksha) budget for FY 2026-27 split between budget owners?",
-      "reference_sql": "SELECT TRIM(SUBSTRING(Entity, LOCATE(' ', Entity) + 1)) AS owner, ROUND(SUM(Amount)) AS budget FROM donor WHERE Year = 'FY 2027' AND Donor = '#Akanksha' GROUP BY owner ORDER BY budget DESC",
+      "reference_sql": "SELECT TRIM(SUBSTRING(Entity, LOCATE(' ', Entity) + 1)) AS owner, ROUND(SUM(Amount)) AS budget FROM orgwise_budget WHERE Year = 'FY 2027' AND Donor = '#Akanksha' GROUP BY owner ORDER BY budget DESC",
       "expect": { "label_column": "owner", "columns": ["budget"] },
-      "uses_tables": ["donor"],
-      "avoids_tables": ["orgwise_budget"],
-      "why": "Until 10 Dec 2026 RULES.md called orgwise_budget the budget by owner, so owner questions could be answered from it, and its owners add up to ₹16.9 crore less than the own-funds total in donor (one owner has 60 more lines in donor, FY 2027 on 9 Dec). User decision 10 Dec 2026, 'same as Kaleidoscope': every budget figure, by owner included, comes from donor. The owner is Entity (employee code, then name) and is set only on own-funds lines."
+      "uses_tables": ["orgwise_budget"],
+      "avoids_tables": ["donor"],
+      "why": "The owner is Entity (employee code, then name). User decision 11 Dec 2026: every budget figure, by owner included, comes from orgwise_budget (on 10 Dec it was donor, 'same as Kaleidoscope'). donor has every FY 2027 line twice since the 10 Dec reload, and counted once it has 60 more lines (₹16.9 crore) for one owner than orgwise_budget; the other six owners match."
     },
     {
       "id": "consultant-auto-picks-mgmt",

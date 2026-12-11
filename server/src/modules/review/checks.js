@@ -22,8 +22,8 @@ export const RULE_CHECKS = [
   },
   {
     kind: 'rule_budget_table',
-    test: ({ sql, database }) => database === 'Budget' && /\borgwise_budget\b/i.test(sql),
-    detail: 'Read orgwise_budget. RULES.md: budget figures come from the donor table.',
+    test: ({ sql, database }) => database === 'Budget' && /\b(FROM|JOIN)\s+(`?Budget`?\.)?`?donor`?(\s|$|,|\))/i.test(sql),
+    detail: 'Read the donor table. RULES.md: budget figures come from orgwise_budget (donor holds every FY 2027 line twice since 10 Dec 2026).',
   },
   {
     kind: 'rule_visits_helpdesk',
