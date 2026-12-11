@@ -823,7 +823,8 @@ details.q-block > summary.q-label { cursor: pointer; display: list-item; }
 .group-rename input { flex: 1 1 180px; }
 .group-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .group-members li { display: flex; align-items: center; gap: 10px; font-size: 14px; min-width: 0; }
-.group-members li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name only: someone with no photo gets <span class="avatar initials">, which `li > span` also matched and stretched. */
+.group-member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-x { width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
 .group-x:hover { background: var(--accent-soft); color: var(--danger); }
 .group-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: auto; }

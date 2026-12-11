@@ -41,7 +41,7 @@ function GroupCard({ group, me, people, onChanged, onError }) {
         {group.members.map((m) => (
           <li key={m.id}>
             <Avatar user={{ name: m.name, picture: m.picture }} />
-            <span>{m.name}{m.id === me ? ' (you)' : ''}{m.active ? '' : ' (no longer has access)'}</span>
+            <span className="group-member-name">{m.name}{m.id === me ? ' (you)' : ''}{m.active ? '' : ' (no longer has access)'}</span>
             {/* the person who made the group stays in it */}
             {group.canManage && m.id !== group.ownerId && (
               <button type="button" className="group-x" disabled={busy} onClick={() => run(() => call(`/${group.id}/members/${m.id}`, 'DELETE'))} title={`Remove ${m.name} from this group`} aria-label={`Remove ${m.name} from this group`}>×</button>
