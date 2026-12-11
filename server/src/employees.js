@@ -18,7 +18,7 @@ const table = () => quote((process.env.EMPLOYEE_TABLE || 'employees').trim());
 const TEAM = "COALESCE(NULLIF(TRIM(department), ''), 'No team')";
 const NAME = "COALESCE(NULLIF(TRIM(full_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name)))";
 const EMAIL = 'LOWER(TRIM(work_email))';
-const PERSON = `employee_code, ${NAME} AS name, ${EMAIL} AS email, NULLIF(TRIM(designation), '') AS designation, ${TEAM} AS team`;
+const PERSON = `employee_code, ${NAME} AS name, ${EMAIL} AS email, NULLIF(TRIM(designation), '') AS designation, ${TEAM} AS team, (LOWER(TRIM(school_acronym)) = 'developer') AS developer`; // developer: Kaleidoscope's own developer list
 
 const UNAVAILABLE = ['ER_NO_SUCH_TABLE', 'ER_BAD_DB_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', 'ER_BAD_FIELD_ERROR'];
 

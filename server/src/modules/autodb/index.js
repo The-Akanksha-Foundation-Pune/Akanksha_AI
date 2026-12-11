@@ -7,20 +7,20 @@ import Anthropic from '@anthropic-ai/sdk';
 import { listDatabases, defaultDatabase } from '../../db.js';
 import { loadSchema } from '../../schema.js';
 import { getSetting } from '../../appDb.js';
-import { filterDatabases, allowedTableSet } from '../../access.js';
+import { filterDatabases, allowedTableSet, accessKey } from '../../access.js';
 import { financeAccess } from '../../financeAccess.js';
 import { rulesText } from '../../rules.js';
 
 const client = new Anthropic();
 const MAX_TABLES_PER_DB = 80;
 const CATALOG_TTL_MS = 10 * 60_000;
-const catalogs = new Map(); // role -> { at, names, text }
+const catalogs = new Map(); // role and the person's own access list -> { at, names, text }
 
 // One-line descriptions that table names alone cannot convey. An app_settings key dbinfo.<name> overrides an entry.
 // Sources: AFDW and tether_forms from the project notes; Netsuite and akanksha_production from test questions on
 // 16 Nov 2026; the rest inferred the same day from table names, row counts and last-update times. Inferred lines are
 // a best reading, not confirmed by the data owners: correct them here when one is wrong.
-const DB_HINTS = {
+export const DB_HINTS = {
   AFDW: 'main data warehouse and the current source for schools, students, enrolment, attendance and assessments (BOY/MOY/EOY, RAZ), and for employees and staff (headcount, joiners, leavers, attrition); attendance covers 2023-24 onwards; use it for any school or student question about those years or with no year given; its consultant_* tables are old copies, never use it for consultant questions',
   tether_forms: 'IT visit forms submitted by the technology team; its employees view is only a lookup for those forms, so employee, staff and attrition questions go to AFDW',
   Netsuite: 'historical student and attendance records from 2003-04 to 2023-24; use it only for attendance or student questions about academic years before 2023-24',
@@ -42,9 +42,10 @@ const DB_HINTS = {
 
 // "name (N tables): t1, t2, …" per visible database. An optional app_settings key dbinfo.<name> adds a one-line description.
 async function catalogFor(user) {
-  // The catalog depends on the role and on Kaleidoscope finance access (none, some projects, all).
+  // The catalog depends on the role, the person's own databases and tables, and on Kaleidoscope finance access
+  // (none, some projects, all).
   const fin = await financeAccess(user);
-  const key = `${user.role}|${!fin.allowed ? 'none' : fin.projects ? 'projects' : 'all'}`;
+  const key = `${accessKey(user)}|${!fin.allowed ? 'none' : fin.projects ? 'projects' : 'all'}`;
   const hit = catalogs.get(key);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit;
   const { databases } = await listDatabases();

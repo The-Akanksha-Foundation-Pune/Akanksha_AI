@@ -3,7 +3,9 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { appPool, appWrite, getSetting } from '../../appDb.js';
-import { allRules, invalidateRules } from '../../access.js';
+import { allRules, invalidateRules, allowedTableSet } from '../../access.js';
+import { listDatabases } from '../../db.js';
+import { loadSchema } from '../../schema.js';
 import * as employees from '../../employees.js';
 
 const COOKIE = 'akai_session';
@@ -41,14 +43,14 @@ function readToken(token) {
 function parseCookies(req) {
   return Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter(([k]) => k).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
 }
-function setSession(res, user) {
-  const token = makeToken({ uid: user.id, exp: Date.now() + SESSION_DAYS * 864e5 });
+function setSession(res, user, viewAs = null) {
+  const token = makeToken({ uid: user.id, ...(viewAs ? { as: viewAs } : {}), exp: Date.now() + SESSION_DAYS * 864e5 });
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`);
 }
 
-export const isSuperAdmin = (user) => !!user && superAdmins().includes(String(user.email).toLowerCase());
-const publicUser = (u) => u && { id: u.id, email: u.email, name: u.name, role: u.role, picture: u.picture_url || null, isSuperAdmin: isSuperAdmin(u) };
+export const isSuperAdmin = (user) => !!user && !user.actingAs && superAdmins().includes(String(user.email).toLowerCase());
+const publicUser = (u) => u && { id: u.id, email: u.email, name: u.name, role: u.role, picture: u.picture_url || null, isSuperAdmin: isSuperAdmin(u), actingAs: u.actingAs || null };
 
 // Remembers the Google profile picture seen at sign-in (migration 009). Only an https address is kept; a
 // missing column or a failed write never stops the sign-in.
@@ -85,6 +87,22 @@ async function userById(id) {
   return u || null;
 }
 
+// ---- View as (user request, 11 Dec 2026): an admin sees Prism with another person's access ----
+// The session cookie carries `as: <user id>`. The admin stays themselves (same id: their own chats, usage
+// and colleague messages; the other person's chats are never shown), but takes on the other person's role and
+// their databases and tables, so every access check, the database picker and the answers behave as they would
+// for that person. While it is on, the admin is not an admin: the Admin page and its routes are closed until
+// they stop. `realRole` lets the prompt limits and credits keep treating them as the admin they are.
+async function sessionUser(req) {
+  const payload = readToken(parseCookies(req)[COOKIE]);
+  const user = payload ? await userById(payload.uid) : null;
+  if (!user || !payload.as || user.role !== 'admin') return user;
+  const [[target]] = await appPool().query('SELECT * FROM users WHERE id = ?', [Number(payload.as)]);
+  if (!target) return user;
+  return { ...user, role: target.role, data_access: target.data_access ?? null, accessEmail: target.email, realRole: 'admin',
+    actingAs: { id: target.id, name: target.name, email: target.email, role: target.role } };
+}
+
 // True once migration 003 has added the per-user quota columns.
 let quotaColumns = null;
 export async function hasQuotaColumns() {
@@ -95,11 +113,34 @@ export async function hasQuotaColumns() {
   return quotaColumns;
 }
 
+// ---- Which databases and tables one person may ask about (migration 020, users.data_access) ----
+// The browser sends 'all', or { database: '*' | [table, ...] }. Returns the value to store: null for
+// everything, else the same object with every name checked against what Prism can really read. Throws a
+// message for the admin when something in it is wrong. Admins are never limited, so theirs is always null.
+async function readDataAccess(input, role) {
+  if (role === 'admin' || input === 'all' || input == null) return null;
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose which data this person can use');
+  const known = new Map((await listDatabases()).databases.map((d) => [d.name, d]));
+  const out = {};
+  for (const [db, tables] of Object.entries(input)) {
+    if (!known.has(db)) throw new Error(`Unknown database "${db}"`);
+    if (tables === '*') { out[db] = '*'; continue; }
+    if (!Array.isArray(tables) || !tables.length) throw new Error(`Choose at least one table in ${db}, or all of them`);
+    const schema = await loadSchema(db);
+    const names = schema.tables.map((t) => t.name);
+    const open = await allowedTableSet(null, db, names); // what an admin may query: scope minus private tables
+    const real = new Map(names.filter((t) => !open || open.has(t)).map((t) => [t.toLowerCase(), t]));
+    out[db] = [...new Set(tables.map((t) => { const name = real.get(String(t).toLowerCase()); if (!name) throw new Error(`Unknown table "${t}" in ${db}`); return name; }))];
+  }
+  if (!Object.keys(out).length) throw new Error('Choose at least one database, or all databases');
+  return out;
+}
+const NEEDS_020 = 'Choosing databases and tables for a person needs migration 020 (npm run migrate --prefix server)';
+
 // Express middleware: attaches req.user or answers 401.
 export async function requireUser(req, res, next) {
   try {
-    const payload = readToken(parseCookies(req)[COOKIE]);
-    const user = payload ? await userById(payload.uid) : null;
+    const user = await sessionUser(req);
     if (!user) return res.status(401).json({ error: 'Sign in required' });
     req.user = user;
     next();
@@ -116,8 +157,7 @@ export const requireSuperAdmin = (req, res, next) => (isSuperAdmin(req.user) ? n
 const router = Router();
 
 router.get('/me', async (req, res) => {
-  const payload = readToken(parseCookies(req)[COOKIE]);
-  const user = payload ? await userById(payload.uid).catch(() => null) : null;
+  const user = await sessionUser(req).catch(() => null);
   res.json({ user: publicUser(user), mode: authMode(), domain: allowedDomain(), tetherUrl: tetherUrl(), intro: await introFor(user) });
 });
 
@@ -275,10 +315,29 @@ router.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// POST /view-as { userId }: start seeing Prism as that person (any admin; anyone listed, active or not).
+// POST /view-as/stop: back to yourself. Both only re-issue the caller's own session cookie.
+router.post('/view-as', requireUser, async (req, res) => {
+  if ((req.user.realRole || req.user.role) !== 'admin') return res.status(403).json({ error: 'Only an admin can view Prism as someone else' });
+  const id = Number(req.body?.userId);
+  if (id === req.user.id) return res.status(400).json({ error: 'That is you' });
+  const [[target]] = await appPool().query('SELECT id, email, name, role FROM users WHERE id = ?', [id]);
+  if (!target) return res.status(404).json({ error: 'No such person' });
+  console.log(`[auth] ${req.user.email} is viewing Prism as ${target.email} (${target.role})`);
+  setSession(res, req.user, target.id);
+  res.json({ ok: true, actingAs: target });
+});
+
+router.post('/view-as/stop', requireUser, (req, res) => {
+  if (req.user.actingAs) console.log(`[auth] ${req.user.email} stopped viewing as ${req.user.actingAs.email}`);
+  setSession(res, req.user);
+  res.json({ ok: true });
+});
+
 // ---- user and rule management (super admin) ----
 router.get('/users', requireUser, requireRole('admin'), async (req, res) => {
   const [rows] = await appPool().query('SELECT * FROM users ORDER BY email');
-  res.json({ users: rows.map((u) => ({ ...u, isSuperAdmin: isSuperAdmin(u) })), roles: ROLES, userQuotas: await hasQuotaColumns() });
+  res.json({ users: rows.map((u) => ({ ...u, isSuperAdmin: isSuperAdmin(u) })), roles: ROLES, userQuotas: await hasQuotaColumns(), dataAccess: rows.length ? 'data_access' in rows[0] : true });
 });
 
 router.post('/users/:id', requireUser, requireSuperAdmin, async (req, res) => {
@@ -287,7 +346,16 @@ router.post('/users/:id', requireUser, requireSuperAdmin, async (req, res) => {
   if (!target) return res.status(404).json({ error: 'No such user' });
   if (isSuperAdmin(target) && ((role && role !== 'admin') || is_active === false)) return res.status(400).json({ error: 'A super admin stays an active admin' });
   if (role && !ROLES.includes(role)) return res.status(400).json({ error: 'Unknown role' });
+  // The person's own databases and tables: 'all' or { database: '*' | [tables] }. Checked before anything is saved.
+  let dataAccess;
+  if (req.body?.access !== undefined) {
+    try { dataAccess = await readDataAccess(req.body.access, role || undefined); } catch (err) { return res.status(400).json({ error: err.message }); }
+  }
   await appPool().query('UPDATE users SET role = COALESCE(?, role), is_active = COALESCE(?, is_active) WHERE id = ?', [role || null, is_active == null ? null : (is_active ? 1 : 0), target.id]);
+  if (dataAccess !== undefined) {
+    try { await appPool().query('UPDATE users SET data_access = ? WHERE id = ?', [dataAccess ? JSON.stringify(dataAccess) : null, target.id]); }
+    catch (err) { return res.status(/unknown column/i.test(err.message) ? 409 : 500).json({ error: /unknown column/i.test(err.message) ? NEEDS_020 : err.message }); }
+  }
   // Per-user quota override: null clears it (back to the role's limit). Needs migration 003.
   const { quota_per_day, quota_per_hour } = req.body || {};
   if (quota_per_day !== undefined || quota_per_hour !== undefined) {
@@ -315,7 +383,8 @@ router.get('/directory/members', requireUser, requireRole('admin'), async (req, 
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// POST /users { email, role, name? }  adds the person, or updates and re-activates them if they were listed before.
+// POST /users { email, role, name?, access? }  access = 'all' or { database: '*' | [tables] } (see readDataAccess);
+// adds the person, or updates and re-activates them if they were listed before.
 router.post('/users', requireUser, requireSuperAdmin, async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -328,16 +397,21 @@ router.post('/users', requireUser, requireSuperAdmin, async (req, res) => {
     const person = await employees.byEmail(email);
     if (person === undefined) return res.status(400).json({ error: 'That email is not in the employee directory. Pick the person from their team.' });
     const name = person ? person.name : (String(req.body?.name || '').trim().slice(0, 255) || null);
+    // Which data the person may use has to be said, one way or the other, for everyone who is not an admin.
+    if (role !== 'admin' && req.body?.access == null) return res.status(400).json({ error: 'Choose which data this person can use: all databases, or the ones you tick' });
+    let dataAccess;
+    try { dataAccess = await readDataAccess(req.body?.access, role); } catch (err) { return res.status(400).json({ error: err.message }); }
     await appPool().query(
-      `INSERT INTO users (email, name, role, is_active, team, designation, employee_code, added_by) VALUES (?, ?, ?, 1, ?, ?, ?, ?)
+      `INSERT INTO users (email, name, role, is_active, team, designation, employee_code, added_by, data_access) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), role = VALUES(role), is_active = 1, team = VALUES(team),
-                               designation = VALUES(designation), employee_code = VALUES(employee_code), added_by = VALUES(added_by)`,
-      [email, name, role, person?.team ?? null, person?.designation ?? null, person?.employee_code ?? null, req.user.email],
+                               designation = VALUES(designation), employee_code = VALUES(employee_code), added_by = VALUES(added_by),
+                               data_access = VALUES(data_access)`,
+      [email, name, role, person?.team ?? null, person?.designation ?? null, person?.employee_code ?? null, req.user.email, dataAccess ? JSON.stringify(dataAccess) : null],
     );
     res.status(201).json({ ok: true, name: name || email, role });
   } catch (err) {
     const noCol = /unknown column/i.test(err.message);
-    res.status(noCol ? 409 : 500).json({ error: noCol ? 'Giving access needs migration 008 (npm run migrate --prefix server)' : err.message });
+    res.status(noCol ? 409 : 500).json({ error: noCol ? `Giving access needs migrations 008 and 020 (npm run migrate --prefix server)` : err.message });
   }
 });
 

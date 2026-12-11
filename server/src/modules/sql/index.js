@@ -3,11 +3,12 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, withheldTables, withheldDatabases, accessKey } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { dbLabel } from '../../dbLabels.js';
 import { financeProjects, scopeFinanceSql } from '../../financeAccess.js';
 import { tableNotes } from '../memory/index.js';
+import { DB_HINTS } from '../autodb/index.js';
 
 const TABLE_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?/gi;
 const QUALIFIED_RE = /\b(?:FROM|JOIN)\s+`?([A-Za-z0-9_]+)`?\s*\.\s*`?([A-Za-z0-9_]+)`?/gi;
@@ -58,6 +59,30 @@ function enforceGroupedOnly(rule, sql) {
   const joinsRemoved = counted.replace(new RegExp(`\`?[${ID}]+\`?\\s*\\.\\s*\`?[${ID}]+\`?\\s*=\\s*\`?[${ID}]+\`?\\s*\\.\\s*\`?[${ID}]+\`?`, 'g'), ' ');
   for (const k of rule.ids) if (word(k).test(joinsRemoved)) refuse(`A query that reads these amounts can use ${k} only to join two tables (a.${k} = b.id), not to select, filter or group.`);
 }
+
+// True when the comma at `at` separates tables (FROM a, b) rather than columns, arguments or sort keys: walking
+// back at the same bracket depth, the nearest clause word is FROM or JOIN. ON and USING are passed over, because
+// a table may follow a join condition (FROM a JOIN b ON ..., c). Run on SQL with its quoted text removed.
+function commaInFrom(sql, at) {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    const ch = sql[i];
+    if (ch === ')') { depth++; continue; }
+    if (ch === '(') {
+      if (depth > 0) { depth--; continue; }
+      const before = sql.slice(0, i).trimEnd();
+      if (/\b(FROM|JOIN)$/i.test(before)) return true;   // FROM (a, b)
+      if (before.endsWith(',')) continue;                  // a bracket that is itself one item of a list
+      return false;                                        // a function call, IN (...), a subquery's own bracket
+    }
+    if (depth > 0 || !/[A-Za-z]/.test(ch) || (i + 1 < sql.length && new RegExp(`[${ID}]`).test(sql[i + 1]))) continue;
+    const word = (sql.slice(0, i + 1).match(new RegExp(`(?<![${ID}])[A-Za-z]+$`)) || [''])[0].toUpperCase();
+    if (word === 'FROM' || word === 'JOIN') return true;
+    if (['SELECT', 'WHERE', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION', 'BY', 'SET'].includes(word)) return false;
+  }
+  return false;
+}
+const withoutQuoted = (sql) => sql.replace(/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"/g, "''");
 
 async function enforceVisibility(ctx, sql) {
   sql = String(sql);
@@ -126,7 +151,14 @@ async function enforceVisibility(ctx, sql) {
     if (!allowed) continue;
     const known = new Set(schema.tables.map((t) => t.name.toLowerCase()));
     const ok = new Set([...allowed].map((t) => t.toLowerCase()));
+    const withheld = new Set((await withheldTables(ctx.user, db, schema.tables.map((x) => x.name))).map((t) => t.toLowerCase()));
+    // A second table after a comma (FROM a, b) is a table too; the names above come from FROM and JOIN only.
+    const bare = withoutQuoted(sql);
+    const prefix = `\`?${esc(db)}\`?\\s*\\.\\s*`;
+    const afterComma = new RegExp(`,\\s*\\(?\\s*${db === ctx.database ? `(?:${prefix})?` : prefix}\`?([${ID}]+)\`?(?![${ID}])(?!\\s*\\.)`, 'gi');
+    for (const m of bare.matchAll(afterComma)) if (known.has(m[1].toLowerCase()) && !ok.has(m[1].toLowerCase()) && commaInFrom(bare, m.index)) names.push(m[1]);
     for (const t of names) {
+      if (withheld.has(t.toLowerCase())) throw new Error(`This person has not been given access to table ${t}. Do not look for the same information elsewhere: tell them they have not been given access to that data and can ask a Prism admin to add it.`);
       if (known.has(t.toLowerCase()) && !ok.has(t.toLowerCase())) throw new Error(`Table ${t} is not available for questions; use the tables listed in the schema`);
     }
   }
@@ -174,6 +206,27 @@ async function linkedSchemaText(ctx, mainTables, mixed = false) {
   return parts.join('');
 }
 
+// For a person whose access was limited to some databases and tables (Admin > People): what was left out, so
+// that Prism can say "you have not been given access to that" instead of "the records do not hold it".
+// Empty for everyone else.
+async function withheldText(ctx, schema) {
+  const tables = await withheldTables(ctx.user, ctx.database, schema.tables.map((t) => t.name));
+  let dbs = [];
+  try { dbs = await withheldDatabases(ctx.user, (await listDatabases()).databases); } catch { /* the table list alone still helps */ }
+  if (!tables.length && !dbs.length) return '';
+  const lines = [];
+  if (tables.length) lines.push(`Tables of ${ctx.database} this person has not been given: ${tables.join(', ')}.`);
+  if (dbs.length) {
+    const described = await Promise.all(dbs.map(async (d) => { const info = await getSetting(`dbinfo.${d.name}`, DB_HINTS[d.name] || ''); return `- ${d.name}${info ? `: ${info}` : ''}`; }));
+    lines.push('Other data this person has not been given:\n' + described.join('\n'));
+  }
+  return '\n\nAccess limits for the person asking. An admin has given this person only some of the data, and the schema above is all of it. ' +
+    'What follows exists but is closed to them; you cannot query it. When a question, or part of one, needs something listed here, do not answer that part from other tables and do not say the records do not hold it. ' +
+    'Say plainly that they have not been given access to that data, naming it in everyday words (for example "finance vouchers" or "student attendance"), and that they can ask a Prism admin to add it. ' +
+    'This comes before every other rule: never use ask_user for a detail that only matters to data listed here (for example, do not ask about absent students when assessment results are closed to this person); say it is closed straight away. ' +
+    'Answer any part of the question that the schema above does cover, in the same reply.\n' + lines.join('\n');
+}
+
 // The real values of one field, for the clarify module's choices (which academic years, schools, subjects…
 // exist). Same rules as run_sql: the role's visibility is enforced, the statement is read-only, and the run is
 // logged to sql_runs. Returns the first column of each row as text, without blanks or repeats. Answers are kept
@@ -205,7 +258,7 @@ async function prepare(ctx, sql) {
 export async function distinctValues(ctx, sql, { max = 12, timeoutMs = 8000 } = {}) {
   if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('options_sql must be a SELECT');
   const runSql = await prepare(ctx, sql);
-  const key = `${ctx.database}|${ctx.user?.role || ''}|${runSql}`;
+  const key = `${ctx.database}|${accessKey(ctx.user)}|${runSql}`;
   const hit = valueCache.get(key);
   if (hit && Date.now() - hit.at < VALUE_CACHE_MS) return hit.values.slice(0, max);
   const started = Date.now();
@@ -268,6 +321,7 @@ export default {
         (indexes.length ? `\n  indexes: ${indexes.join('; ')}` : '') +
         (notes[t.name] ? `\n  note: ${notes[t.name]}` : '');
     }).join('\n');
+    const withheld = await withheldText(ctx, schema);
     const linkedText = await linkedSchemaText(ctx, tables.map((t) => ({ name: t.name, collation: t.collation, columns: t.columns.filter((c) => !hidden.has(`${t.name}.${c.name}`.toLowerCase())) })), mixed);
     const maxRounds = await getNumberSetting('max_tool_rounds', 8);
     const tableRows = await getNumberSetting('table.max_rows', 1000);
@@ -295,7 +349,7 @@ export default {
           'Answer first and briefly; do not restate the question or offer follow-ups. ' +
           // 9 Dec 2026: "grade by grade" was answered with only "between 71% and 74% in every grade" (1 in 4 eval tries).
           'Brief never means leaving out what was asked: when the question asks for a breakdown (by school, grade by grade, for each city, per month), the answer shows that breakdown as a table, not only a range or a summary.\n\n' +
-          `Schema of ${ctx.database} (table (~rows): columns):\n` + text + linkedText,
+          `Schema of ${ctx.database} (table (~rows): columns):\n` + text + linkedText + withheld,
         cache: true,
         ttl: '1h',
       },

@@ -514,6 +514,22 @@
 .access-fields { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .access-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); flex: 1; min-width: 160px; }
 .access-fields label select, .access-fields label input { width: 100%; }
+.viewas-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 6px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.data-access { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+.data-access-title { font-size: 12px; color: var(--muted); }
+.data-access label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.data-access-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.data-dbs { display: flex; flex-direction: column; max-height: 460px; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 4px; }
+.data-db { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.data-db:last-child { border-bottom: 0; }
+.data-db-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
+.data-db-scope { display: inline-flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.data-tables { margin: 6px 0 4px 22px; display: flex; flex-direction: column; gap: 6px; }
+.data-tables-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.data-tables-head input { flex: 1; min-width: 140px; max-width: 240px; }
+.data-tables-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 12px; max-height: 180px; overflow-y: auto; font-size: 12px; }
+.data-tables-list label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-cell { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .rule-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .rule-form input { flex: 1; min-width: 140px; }
 

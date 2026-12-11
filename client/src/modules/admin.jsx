@@ -5,7 +5,7 @@ import ScopePanel from './scope.jsx'
 import InsightsPanel from './insights.jsx'
 import TableNotesPanel from './tablenotes.jsx'
 import GlossaryAdmin from './glossaryAdmin.jsx'
-import GiveAccess from './access.jsx'
+import GiveAccess, { EditDataAccess, describeAccess, accessDetail } from './access.jsx'
 import QuestionsPanel from './questions.jsx'
 import AccuracyPanel from './accuracy.jsx'
 import ReportsPanel from './reports.jsx'
@@ -49,6 +49,7 @@ export default function AdminPage({ user, databases }) {
   const [days, setDays] = useState(30)
   const [data, setData] = useState(null)
   const [users, setUsers] = useState([])
+  const [editData, setEditData] = useState(null) // the person whose databases and tables are being changed
   const [rules, setRules] = useState([])
   const [roles, setRoles] = useState([])
   const [userQuotas, setUserQuotas] = useState(false)
@@ -119,6 +120,12 @@ export default function AdminPage({ user, databases }) {
       onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur() }}
     />
   ) : <span className="muted" title="Run migration 003 to enable per-user limits">role</span>
+  // See Prism as this person: the server swaps the role and data access in this session, then the app reloads.
+  const viewAs = async (r) => {
+    const res = await fetch('/api/modules/auth/view-as', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: r.id }) })
+    if (!res.ok) return setError((await res.json()).error)
+    window.location.assign(import.meta.env.BASE_URL)
+  }
   const setActive = async (id, is_active) => { const r = await fetch(`/api/modules/auth/users/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_active }) }); if (!r.ok) setError((await r.json()).error); load() }
   const addRule = async (e) => { e.preventDefault(); const r = await fetch('/api/modules/auth/rules', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...rule, table_name: rule.table_name || null, column_name: rule.column_name || null }) }); const d = await r.json(); if (!r.ok) setError(d.error); else { setRules(d.rules); setRule({ ...rule, table_name: '', column_name: '' }) } }
   const delRule = async (id) => { const r = await fetch(`/api/modules/auth/rules/${id}`, { method: 'DELETE' }); const d = await r.json(); if (r.ok) setRules(d.rules) }
@@ -191,15 +198,19 @@ export default function AdminPage({ user, databases }) {
         </>)}
 
         {tab === 'people' && (
-          <Section title="People with access" note={user.isSuperAdmin ? 'Only people listed here can sign in; everyone else is told they have no access yet. To add someone, pick their team, then the person, then a role. Untick Active to remove access. Super admins always stay admins.' : 'Only people listed here can sign in. Only a super admin can add people or change roles.'}>
-            {user.isSuperAdmin && <GiveAccess users={users} roles={roles} onChanged={load} />}
+          <Section title="People with access" note={user.isSuperAdmin ? 'Only people listed here can sign in; everyone else is told they have no access yet. To add someone, pick their team, then the person, then a role, then the data they can use. "View as" shows you Prism with the access that person has, so you can check what they see and ask questions as they would. If they ask about data they were not given, Prism tells them so. Untick Active to remove access. Super admins always stay admins.' : 'Only people listed here can sign in. Only a super admin can add people or change roles.'}>
+            {user.isSuperAdmin && <GiveAccess users={users} roles={roles} databases={databases} onChanged={load} />}
+            {editData && <EditDataAccess person={editData} databases={databases} onClose={() => setEditData(null)} onSaved={load} />}
             <Table cols={[
               { k: 'name', h: 'Name', f: (r) => r.name || <span className="muted">–</span>, title: (r) => r.designation || '' },
               { k: 'email', h: 'Email' },
               { k: 'team', h: 'Team', f: (r) => r.team || <span className="muted">–</span>, title: (r) => (r.added_by ? `Added by ${r.added_by}` : '') },
               { k: 'role', h: 'Role', f: (r) => user.isSuperAdmin && !r.isSuperAdmin ? <select value={r.role} onChange={(e) => setRole(r.id, e.target.value)}>{roles.map((x) => <option key={x} value={x}>{x}</option>)}</select> : <span className="pill">{r.isSuperAdmin ? 'super admin' : r.role}</span> },
+              { k: 'data_access', h: 'Data', title: (r) => (r.role === 'admin' ? 'Admins can use every database and table' : accessDetail(r.data_access)), f: (r) => r.role === 'admin' ? <span className="muted">Everything</span>
+                : <span className="data-cell">{describeAccess(r.data_access)}{user.isSuperAdmin && <button type="button" className="link-btn" onClick={() => setEditData(r)} aria-label={`Change the data ${r.name || r.email} can use`}>Change</button>}</span> },
               { k: 'is_active', h: 'Active', f: (r) => user.isSuperAdmin && !r.isSuperAdmin ? <input type="checkbox" checked={!!r.is_active} onChange={(e) => setActive(r.id, e.target.checked)} aria-label={`${r.name || r.email} is active`} /> : (r.is_active ? 'yes' : 'no') },
               { k: 'last_seen_at', h: 'Last seen', f: (r) => when(r.last_seen_at) || <span className="muted">never</span> },
+              { k: 'view_as', h: '', f: (r) => r.id !== user.id && <button type="button" className="link-btn" onClick={() => viewAs(r)} title={`See Prism with ${r.name || r.email}'s access and ask questions as they would. Your chats stay your own.`}>View as</button> },
             ]} rows={users} />
           </Section>
         )}

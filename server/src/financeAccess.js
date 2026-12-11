@@ -76,7 +76,8 @@ const profileById = (all, id) => {
 // { allowed, projects: null (all) | [short project names], via, reason }
 export async function financeAccess(user) {
   if (!user) return { allowed: true, projects: null, via: 'system' };
-  const email = norm(user.email);
+  // accessEmail: an admin viewing Prism as someone else is checked as that person (auth module, View as).
+  const email = norm(user.accessEmail || user.email);
   if (!email) return { allowed: false, projects: null, via: 'none', reason: 'no email' };
   try {
     const [s, p] = await Promise.all([settings(), person(email)]);
