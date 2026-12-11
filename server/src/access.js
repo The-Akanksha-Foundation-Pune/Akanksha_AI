@@ -30,8 +30,27 @@ const isAdmin = (user) => !user || user.role === 'admin';
 const tableRule = (r) => r.table_name && !r.column_name; // a rule about a whole table
 const columnRule = (r) => !!r.column_name;
 
+// ---- One person's own databases and tables (user request, 11 Dec 2026; migration 020, users.data_access). ----
+// Chosen when the person is given access. null = no personal limit: the person sees what their role sees.
+// Otherwise { database: '*' | [table, ...] }, and anything not named is closed to them. It only ever narrows
+// what the role rules allow, and never applies to admins. A value that cannot be read closes everything
+// rather than opening everything.
+export function personAccess(user) {
+  if (isAdmin(user)) return null;
+  let v = user.data_access;
+  if (v == null) return null;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return {}; } }
+  if (v == null) return null;
+  return typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+// A short text that differs whenever two people may see different things: for caches kept per role.
+export const accessKey = (user) => `${user?.role || ''}|${JSON.stringify(personAccess(user) || null)}`;
+// The same person without their personal limit: what their role alone would let them see.
+const roleOnly = (user) => (user ? { ...user, data_access: null } : user);
+
 export async function isRestricted(user) {
   if (isAdmin(user)) return false;
+  if (personAccess(user)) return true;
   return (await allRules()).some((r) => r.role === user.role);
 }
 
@@ -46,6 +65,8 @@ export async function filterDatabases(user, databases) {
 
 async function filterByRole(user, databases) {
   if (isAdmin(user)) return databases;
+  const own = personAccess(user);
+  if (own) databases = databases.filter((d) => Object.hasOwn(own, d.name));
   const rules = (await allRules()).filter((r) => r.role === user.role);
   if (!rules.length) return databases;
   const allowedDbs = new Set(rules.filter((r) => r.effect === 'allow' && !columnRule(r)).map((r) => r.database_name));
@@ -53,9 +74,20 @@ async function filterByRole(user, databases) {
   return databases.filter((d) => (allowedDbs.size ? allowedDbs.has(d.name) : true) && !deniedWholeDbs.has(d.name));
 }
 
-// Table names this user may see in one database, or null when unrestricted.
+// Table names this user may see in one database, or null when unrestricted: the role's rules, narrowed by the
+// person's own list.
 export async function visibleTableSet(user, database, allTableNames) {
   if (isAdmin(user)) return null;
+  const byRole = await roleTableSet(user, database, allTableNames);
+  const own = personAccess(user);
+  if (!own) return byRole;
+  const mine = Object.hasOwn(own, database) ? own[database] : [];
+  if (mine === '*') return byRole;
+  const names = new Set((Array.isArray(mine) ? mine : []).map((t) => String(t).toLowerCase()));
+  return new Set(allTableNames.filter((t) => names.has(t.toLowerCase()) && (!byRole || byRole.has(t))));
+}
+
+async function roleTableSet(user, database, allTableNames) {
   const rules = (await allRules()).filter((r) => r.role === user.role);
   if (!rules.length) return null;
   const forDb = rules.filter((r) => r.database_name === database);
@@ -195,6 +227,23 @@ export async function allowedTableSet(user, database, allTableNames) {
   if (fin) base = base.filter((t) => fin.has(t.toLowerCase()));
   if (priv.size) base = base.filter((t) => !priv.has(t));
   return new Set(base);
+}
+
+// What the person's own list keeps from them, and nothing else: databases and tables their role could read but
+// that were not chosen for them. Prism is told about these so it can say "you have not been given access to
+// that" (user request, 11 Dec 2026). Private tables, tables outside the admin's scope and anything the role's
+// rules hide are not in it: those keep looking absent.
+export async function withheldDatabases(user, databases) {
+  if (!personAccess(user)) return [];
+  const mine = new Set((await filterDatabases(user, databases)).map((d) => d.name));
+  return (await filterDatabases(roleOnly(user), databases)).filter((d) => !mine.has(d.name));
+}
+export async function withheldTables(user, database, allTableNames) {
+  if (!personAccess(user)) return [];
+  const mine = await allowedTableSet(user, database, allTableNames);
+  if (!mine) return [];
+  const byRole = await allowedTableSet(roleOnly(user), database, allTableNames);
+  return allTableNames.filter((t) => !mine.has(t) && (!byRole || byRole.has(t)));
 }
 
 // Columns hidden from this user in one database, as a Set of "table.column" in lower case: the private columns

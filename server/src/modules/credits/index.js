@@ -73,7 +73,8 @@ async function refillIfDue(userId, role, row) {
 
 // null = no credit limit applies to this person (admin, role amount 0, or migration 005 not applied).
 export async function creditStatus(user, { start = false } = {}) {
-  if (!user || user.role === 'admin' || !(await hasCreditColumns())) return null;
+  // An admin viewing as someone else is still an admin here: no credit is granted to, or taken from, their row.
+  if (!user || user.role === 'admin' || user.realRole === 'admin' || !(await hasCreditColumns())) return null;
   const read = async () => (await appPool().query(`SELECT u.*, ${SPENT} AS spent FROM users u WHERE u.id = ?`, [user.id]))[0][0];
   let row = await read();
   if (!row) return null;

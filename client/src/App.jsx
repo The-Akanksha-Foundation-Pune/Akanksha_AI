@@ -912,6 +912,12 @@ function ChatApp({ user, tetherUrl, onLogout, onWatchFilm }) {
       </aside>
 
       <main className="main">
+        {user.actingAs && (
+          <div className="viewas-bar" role="status">
+            <span>Viewing Prism as <strong>{user.actingAs.name || user.actingAs.email}</strong> ({user.actingAs.role}). You see and can ask only what they can. Chats and usage are saved under your own name.</span>
+            <button type="button" className="action-btn" onClick={async () => { await fetch('/api/modules/auth/view-as/stop', { method: 'POST' }); window.location.assign(import.meta.env.BASE_URL) }}>Stop viewing</button>
+          </div>
+        )}
         <header className="topbar">
           {!sidebarOpen && (
             <button className="icon-btn" onClick={() => setSidebarOpen(true)} title="Show sidebar">☰</button>

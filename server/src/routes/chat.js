@@ -118,7 +118,7 @@ router.post('/', async (req, res) => {
     messageId: messageId || null,
     userId: req.user?.id ?? null,
     // quota_per_day / quota_per_hour are the per-user overrides (migration 003); without them the quota gate fell back to the role limit.
-    user: req.user ? { id: req.user.id, email: req.user.email, role: req.user.role, quota_per_day: req.user.quota_per_day ?? null, quota_per_hour: req.user.quota_per_hour ?? null } : null,
+    user: req.user ? { id: req.user.id, email: req.user.email, role: req.user.role, realRole: req.user.realRole || null, accessEmail: req.user.accessEmail || null, data_access: req.user.data_access ?? null, quota_per_day: req.user.quota_per_day ?? null, quota_per_hour: req.user.quota_per_hour ?? null } : null,
     model: await currentModel(),
     effort: await getSetting('default_effort', 'medium'),
     // Set only by the eval runner's own in-process app (scripts/eval.mjs), never from the request body:
@@ -165,7 +165,8 @@ router.post('/', async (req, res) => {
       if (before.totalTurns === 0 && (!conv.title || conv.title === 'New chat')) await touchConversation(conv.id, { title: chatTitle(question) });
 
       // Identical recent question from the same person: reuse the earlier answer, no model call.
-      if (before.totalTurns === 0) {
+      // Not while an admin is viewing as someone else: their own earlier answer was made with their own access.
+      if (before.totalTurns === 0 && !req.user.actingAs) {
         const hours = await getNumberSetting('answers.cache_hours', 24);
         const hit = await findRecentAnswer(req.user.id, database, question, hours, rulesChangedAt()).catch(() => null);
         if (hit && !hit.content.includes(CLARIFY_PREFIX)) { // a stored clarifying turn is not an answer
