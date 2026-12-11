@@ -200,6 +200,12 @@ router.post('/scope', requireSuperAdmin, async (req, res) => {
         [key, JSON.stringify(list), `Tables the model may query in ${database}`, req.user.id],
       );
     }
+    // When the scope last changed, kept apart from the scope row (which "all tables" deletes), so answer reuse
+    // skips answers given with other tables in view (findRecentAnswer).
+    await appPool().query(
+      'INSERT INTO app_settings (setting_key, setting_value, description, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP',
+      [`scope_changed.${database}`, new Date().toISOString(), `When the table scope of ${database} last changed`, req.user.id],
+    );
     await allSettings(true);
     res.json({ ok: true });
   } catch (err) {
