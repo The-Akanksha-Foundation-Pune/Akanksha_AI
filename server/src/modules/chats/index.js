@@ -117,7 +117,9 @@ export async function maybeCompact(conversationId, historyTurns) {
 // The answer must be the direct reply to that question: an assistant row after it with no other question in
 // between. (Until 25 Nov 2026 this took the latest answer in the same chat, so a question followed by other
 // questions got the last one's answer back.) `notBefore` leaves out answers written before the rules file last
-// changed, so a corrected rule is not hidden behind an old answer.
+// changed, so a corrected rule is not hidden behind an old answer. Since 11 Dec 2026 the question must also
+// be the first of its chat (a follow-up's answer copied into a new chat said "I also need to correct my
+// earlier replies"), and the answer must be newer than the last change to that database's table scope.
 export async function findRecentAnswer(userId, database, question, hours, notBefore = null) {
   if (!hours) return null;
   const [rows] = await appPool().query(
@@ -133,8 +135,16 @@ export async function findRecentAnswer(userId, database, question, hours, notBef
         AND NOT EXISTS (SELECT 1 FROM messages x
                          WHERE x.conversation_id = u.conversation_id AND x.role = 'user' AND x.id <> u.id
                            AND x.created_at >= u.created_at AND x.created_at <= a.created_at)
+        -- Only the first question of its chat: a follow-up's answer leans on the turns before it.
+        AND NOT EXISTS (SELECT 1 FROM messages p
+                         WHERE p.conversation_id = u.conversation_id AND p.role IN ('user', 'assistant') AND p.id <> u.id
+                           AND p.created_at < u.created_at)
+        -- An answer Prism wrote, not an earlier copy: a reused answer has no model calls of its own.
+        AND EXISTS (SELECT 1 FROM api_requests r WHERE r.message_id = a.id)
+        -- Not from before the database's table scope last changed: it was answered with other tables in view.
+        AND a.created_at >= COALESCE((SELECT MAX(s.updated_at) FROM app_settings s WHERE s.setting_key IN (CONCAT('scope.', ?), CONCAT('scope_changed.', ?))), '1970-01-01')
       ORDER BY a.created_at DESC LIMIT 1`,
-    [userId, database, question, hours, notBefore || new Date(0)],
+    [userId, database, question, hours, notBefore || new Date(0), database, database],
   );
   const hit = rows[0];
   return hit && hit.content?.trim() ? hit : null;
