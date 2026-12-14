@@ -25,6 +25,7 @@
 //   GET  /api/modules/review/runs/:id         one run: every answer reviewed that was not fine
 //   POST /api/modules/review/run              { date? }  review a day now (default yesterday), in the background
 //   POST /api/modules/review/suggestions/:id  { status?: approved|dismissed|retired|open, title?, ruleText? }
+//        a rule that is or was in use (approved or retired) cannot go back to open or dismissed: retire it instead
 // All routes are for super admins: they show people's questions.
 import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
@@ -493,6 +494,15 @@ routes.post('/run', async (req, res) => {
 });
 
 const STATUSES = ['open', 'approved', 'dismissed', 'retired'];
+// A rule once approved stays approved or retired (11 Dec 2026). Sent back to open or dismissed, it left Prism's prompt
+// with no record that it had been in use, and the answer-reuse cut-off (rules.js: the latest change to an approved or
+// retired rule) could fall back to an older time. A panel left open on an old list could do that, by pressing Dismiss
+// on a suggestion another super admin had approved meanwhile. Retire is how a rule in use is stopped.
+const IN_USE = ['approved', 'retired'];
+const BACKWARD = ['open', 'dismissed'];
+const keptInUse = (current) => (current === 'retired'
+  ? 'This rule was approved and later retired, so it cannot be dismissed or reopened. Reload the page to see the current list.'
+  : 'This rule has already been approved and is in use, so it cannot be dismissed or reopened. Reload the page; to stop Prism using it, retire it.');
 routes.post('/suggestions/:id', async (req, res) => {
   try {
     if (!(await reviewReady())) return res.status(503).json({ error: NEEDS_019 });
@@ -504,8 +514,15 @@ routes.post('/suggestions/:id', async (req, res) => {
     if (ruleText != null) { sets.push('rule_text = ?'); args.push(clip(String(ruleText).trim(), 4000)); }
     if (status) { sets.push('status = ?', 'decided_by = ?', 'decided_at = NOW()'); args.push(status, req.user?.id ?? null); }
     if (!sets.length) return res.status(400).json({ error: 'Nothing to change' });
-    const [r] = await appPool().query(`UPDATE rule_suggestions SET ${sets.join(', ')} WHERE id = ?`, [...args, req.params.id]);
-    if (!r.affectedRows) return res.status(404).json({ error: 'No such suggestion' });
+    const [[row]] = await appPool().query('SELECT status FROM rule_suggestions WHERE id = ?', [req.params.id]);
+    if (!row) return res.status(404).json({ error: 'No such suggestion' });
+    const backward = BACKWARD.includes(status);
+    if (backward && IN_USE.includes(row.status)) return res.status(400).json({ error: keptInUse(row.status) });
+    // The same test in the UPDATE, for a rule approved by someone else between the two queries.
+    const [r] = await appPool().query(
+      `UPDATE rule_suggestions SET ${sets.join(', ')} WHERE id = ?${backward ? " AND status NOT IN ('approved','retired')" : ''}`,
+      [...args, req.params.id]);
+    if (!r.affectedRows) return backward ? res.status(400).json({ error: keptInUse('approved') }) : res.status(404).json({ error: 'No such suggestion' });
     await refreshApprovedRules(); // an approved, edited or retired rule reaches the next question at once
     res.json({ ok: true });
   } catch (err) {

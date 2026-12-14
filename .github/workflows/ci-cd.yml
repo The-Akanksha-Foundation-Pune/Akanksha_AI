@@ -89,6 +89,13 @@ jobs:
       - run: npm ci --prefix server --no-audit --no-fund
       - name: Syntax check (every server file parses)
         run: npm run check --prefix server
+      - name: Unit tests (src/**/*.test.mjs; no database, no model calls)
+        run: npm test --prefix server
+        # The job's database is up for the migrations step: with its name set, importing the sql module starts a
+        # read of the approved rules (rules.js) and the open connection kept the test from ending.
+        env:
+          AI_DB_NAME: ''
+        timeout-minutes: 5
       - name: No secrets file in the repository
         run: |
           if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v -E '\.example$'; then

@@ -10,6 +10,7 @@
     "migrate": "node scripts/migrate.mjs",
     "check": "find src scripts -name '*.js' -o -name '*.mjs' | xargs -n1 node --check",
     "smoke": "node scripts/smoke.mjs",
+    "test": "find src eval -name '*.test.mjs' | sort | xargs -n1 node",
     "eval": "node scripts/eval.mjs",
     "review": "node scripts/review.mjs"
   },

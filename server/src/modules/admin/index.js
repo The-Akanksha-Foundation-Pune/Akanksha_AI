@@ -9,6 +9,15 @@ import { scopeFor } from '../../access.js';
 const router = Router();
 router.use(requireRole('admin'));
 
+// What a model call in api_requests was for, when it is not part of an answer: '' for an answer's rounds (they have a
+// message), 'Auto picker' and 'nightly review' by the stop_reason label those modules write, and 'slides and pages'
+// for the export plans and Redesign chat, which carry the person but no message.
+const CALL_USE = `(CASE WHEN r.message_id IS NOT NULL THEN ''
+  WHEN r.stop_reason LIKE 'autodb:%' THEN 'Auto picker'
+  WHEN r.stop_reason LIKE 'review:%' OR r.stop_reason LIKE 'suggest:%' THEN 'nightly review'
+  WHEN r.user_id IS NOT NULL AND r.round_no = 1 AND r.stop_reason <> 'tool_use' AND r.created_at >= '2026-12-08' THEN 'slides and pages'
+  ELSE 'other' END)`; // slides and page plans (export module, since 8 Dec 2026): one round, a person, no message
+
 // GET /api/modules/admin/summary?days=30
 router.get('/summary', async (req, res) => {
   const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
@@ -19,20 +28,26 @@ router.get('/summary', async (req, res) => {
               SUM(input_tokens + cache_read_tokens + cache_write_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
               SUM(thinking_tokens) AS thinking_tokens, ROUND(SUM(cost_usd), 4) AS cost_usd
          FROM v_daily_usage WHERE day >= CURDATE() - INTERVAL ? DAY GROUP BY day ORDER BY day`, [days]);
+    // Model calls that are not part of an answer have their own rows (11 Dec 2026, when the Auto picker's calls began
+    // to be recorded): per answer and per person figures cover answers only, and the latency and cache-hit tiles
+    // describe answer calls, as before.
     const [byModel] = await pool.query(
-      `SELECT r.model, COUNT(*) AS requests, COUNT(DISTINCT r.message_id) AS answers, ROUND(SUM(r.cost_usd), 4) AS cost_usd,
+      `SELECT CASE WHEN ${CALL_USE} = '' THEN r.model ELSE CONCAT(r.model, ' · ', ${CALL_USE}) END AS model,
+              COUNT(*) AS requests, COUNT(DISTINCT r.message_id) AS answers, ROUND(SUM(r.cost_usd), 4) AS cost_usd,
               ROUND(SUM(r.cost_usd) / NULLIF(COUNT(DISTINCT r.message_id), 0), 4) AS cost_per_answer, ROUND(AVG(r.latency_ms)) AS avg_latency_ms
-         FROM api_requests r WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY r.model ORDER BY cost_usd DESC`, [days]);
+         FROM api_requests r WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY 1 ORDER BY cost_usd DESC`, [days]);
     const [byUser] = await pool.query(
-      `SELECT COALESCE(u.email, '(not signed in)') AS user, COUNT(*) AS requests, COUNT(DISTINCT r.conversation_id) AS conversations,
+      `SELECT COALESCE(u.email, CASE WHEN ${CALL_USE} IN ('', 'slides and pages') THEN '(not signed in)' ELSE CONCAT('Prism: ', ${CALL_USE}) END) AS user,
+              COUNT(*) AS requests, COUNT(DISTINCT r.conversation_id) AS conversations,
               SUM(r.input_tokens + r.cache_read_tokens + r.cache_write_tokens) AS input_tokens, SUM(r.output_tokens) AS output_tokens,
               ROUND(SUM(r.cost_usd), 4) AS cost_usd, MAX(r.created_at) AS last_request
          FROM api_requests r LEFT JOIN users u ON u.id = r.user_id
-        WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY u.email ORDER BY cost_usd DESC`, [days]);
+        WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY 1 ORDER BY cost_usd DESC`, [days]);
     const [[totals]] = await pool.query(
       `SELECT COUNT(*) AS requests, COUNT(DISTINCT conversation_id) AS conversations, COUNT(DISTINCT message_id) AS answers,
-              ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(AVG(latency_ms)) AS avg_latency_ms,
-              ROUND(100 * SUM(cache_read_tokens) / NULLIF(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0), 1) AS cache_hit_pct
+              ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(AVG(CASE WHEN message_id IS NOT NULL THEN latency_ms END)) AS avg_latency_ms,
+              ROUND(100 * SUM(CASE WHEN message_id IS NOT NULL THEN cache_read_tokens END)
+                / NULLIF(SUM(CASE WHEN message_id IS NOT NULL THEN input_tokens + cache_read_tokens + cache_write_tokens END), 0), 1) AS cache_hit_pct
          FROM api_requests WHERE created_at >= CURDATE() - INTERVAL ? DAY`, [days]);
     const [[fb]] = await pool.query(
       `SELECT COUNT(*) AS total, SUM(rating = 1) AS up, SUM(rating = -1) AS down FROM feedback WHERE created_at >= CURDATE() - INTERVAL ? DAY`, [days]);

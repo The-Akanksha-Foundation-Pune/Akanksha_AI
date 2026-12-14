@@ -20,32 +20,40 @@ const INVISIBLE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
 const norm = (s) => String(s ?? '').normalize('NFKC').replace(INVISIBLE, '').toLowerCase().replace(/[`*_|]/g, ' ').replace(/\s+/g, ' ').trim();
 
 // Expected values from the reference result: every numeric cell of the listed columns (default: all numeric
-// columns but the label), and the label of each row when the case names a label column.
+// columns but the label), the text cells of `text_columns` (words such as "fewer than 5" that must stand on the
+// row's line; added 11 Dec 2026 for printed pay tables), and the label of each row when the case names a label column.
 export function expectedFrom(rows, spec = {}) {
   const list = (rows || []).slice(0, spec.max_rows || 40);
   const label = spec.label_column || null;
   const cols = spec.columns || (list[0] ? Object.keys(list[0]).filter((c) => c !== label && list.some((r) => isNumeric(r[c]))) : []);
+  const textCols = spec.text_columns || [];
   return list.map((r) => ({
     label: label ? String(r[label] ?? '') : null,
     values: cols.filter((c) => isNumeric(r[c])).map((c) => ({ column: c, value: Number(r[c]) })),
+    texts: textCols.filter((c) => r[c] != null && !isNumeric(r[c]) && String(r[c]).trim()).map((c) => ({ column: c, text: String(r[c]) })),
   }));
 }
 
-// Each row's numbers must appear; with a label, on a line (or table row) that also names the label.
+// Each row's numbers and texts must appear; with a label, on a line (or table row) that also names the label.
 function checkRows(answer, expected, { pair = true, tolerance = 0 } = {}) {
   const lines = String(answer || '').split('\n');
   const misses = [];
   let total = 0;
   for (const row of expected) {
+    const texts = row.texts || [];
     const where = row.label && pair ? lines.filter((l) => norm(l).includes(norm(row.label))) : [answer];
     if (row.label && pair && !where.length) {
       misses.push(`${row.label}: not in the answer`);
-      total += Math.max(1, row.values.length);
+      total += Math.max(1, row.values.length + texts.length);
       continue;
     }
     for (const v of row.values) {
       total++;
       if (!where.some((l) => containsNumber(l, v.value, tolerance))) misses.push(`${row.label ? `${row.label} ` : ''}${v.column} = ${v.value}`);
+    }
+    for (const t of texts) {
+      total++;
+      if (!where.some((l) => norm(l).includes(norm(t.text)))) misses.push(`${row.label ? `${row.label} ` : ''}${t.column} = "${t.text}"`);
     }
   }
   return { total, misses };
