@@ -8,12 +8,14 @@
 //
 // The turn ends with the call (stop: true), so declining costs no extra model round. The database is kept when
 // it exists and this person may open it. When the model names none, one that does not exist, this chat's own
-// or the app's database, it is left empty and the app's Auto picker chooses. The suggestion is stored with the
+// or the app's database, it is left empty and the app's Auto picker chooses, as long as the person can open some
+// database besides this chat's (otherwise there is no button either: see below). The suggestion is stored with the
 // answer (message_extras, migration 011), so a reopened chat keeps the button. The client draws it in
 // client/src/modules/newchat.jsx. Switch off with module.newchat.enabled = 0.
 //
 // No button when the database exists but this person may not open it (11 Dec 2026): a role limited to other
-// databases, or Budget, Finance or pazy without Kaleidoscope Finance access. Until then the button came with an
+// databases, or Budget, Finance or pazy without Kaleidoscope Finance access. Nor when no database is named and
+// this chat's is the only one the person can open: the picker would put the new chat back on the same records. Until then the button came with an
 // empty database, the Auto picker (which offers only what the person can open) put the new chat on other
 // records, Prism declined there and offered a new button, and every press was another charged question with
 // no answer at the end. Now the tool tells the model to say plainly that Prism cannot answer this for them;
@@ -23,7 +25,7 @@
 // stays disabled when the chat is reopened (user request, 8 Dec 2026).
 import { Router } from 'express';
 import { listDatabases, appDatabase } from '../../db.js';
-import { canUseDatabase } from '../../access.js';
+import { canUseDatabase, filterDatabases } from '../../access.js';
 import { financeAllows, isFinanceDb } from '../../financeAccess.js';
 import { appPool } from '../../appDb.js';
 
@@ -59,13 +61,16 @@ routes.post('/started', async (req, res) => {
 // { refused } with the database's own name when it exists but this person may not open it: no button at all.
 // The name is matched in any case and without quotes or backticks (RULES.md writes names as `Budget`), so a
 // known database is never taken for an unknown one, which would bring back the button that loops (11 Dec 2026).
+// When the picker would choose, the person must be able to open some database other than this chat's: with only
+// this one, the picker would choose it again and the button would loop the same way ({ refused: '' }; re-check,
+// 11 Dec 2026).
 async function targetDatabase(named, ctx) {
   const bare = String(named || '').replace(/[`'"]/g, '').trim();
-  if (!bare) return { database: '' };
   const { databases } = await listDatabases();
-  const name = databases.find((d) => d.name.toLowerCase() === bare.toLowerCase())?.name;
-  if (!name || name === ctx.database || name === appDatabase()) return { database: '' };
-  return (await canUseDatabase(ctx.user, name)) ? { database: name } : { refused: name };
+  const name = bare ? databases.find((d) => d.name.toLowerCase() === bare.toLowerCase())?.name : null;
+  if (name && name !== ctx.database && name !== appDatabase()) return (await canUseDatabase(ctx.user, name)) ? { database: name } : { refused: name };
+  const others = (await filterDatabases(ctx.user, databases)).filter((d) => d.name !== ctx.database && d.name !== appDatabase());
+  return others.length ? { database: '' } : { refused: '' };
 }
 
 // What the model is told instead of a button. The Finance line only when Kaleidoscope is what closes the
@@ -126,7 +131,7 @@ export default {
       // button that would start the round again.
       if (ctx.newChatRefused) return { content: ctx.newChatRefused };
       const { database, refused } = await targetDatabase(clean(input?.database, 64), ctx);
-      if (refused) {
+      if (refused !== undefined) {
         ctx.newChatRefused = await noAccessNote(refused, ctx);
         // No stop, no ui and no button: the model writes the reply next round. noAccess keeps that reply out of
         // answer reuse (chats module), since it depends on the person's access, which can change.

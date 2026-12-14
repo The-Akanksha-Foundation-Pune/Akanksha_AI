@@ -3,7 +3,7 @@ import { loadSchema, runReadOnlySql, renderResult, renderMarkdownTable } from '.
 import { appWrite, getNumberSetting, getSetting } from '../../appDb.js';
 import { suggestChart } from './chart.js';
 import { suggestMap } from './map.js';
-import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, groupedColumnsIn, smallGroupGuardMissing, qualifierBefore, blankStrings, hasSqlComment, withheldTables, withheldDatabases, accessKey } from '../../access.js';
+import { allowedTableSet, isRestricted, hiddenColumns, linkedDatabases, linkedTableLimit, privateTables, groupedOnly, groupedColumnsIn, smallGroupGuardMissing, isNullTest, qualifierBefore, blankStrings, hasSqlComment, withheldTables, withheldDatabases, accessKey } from '../../access.js';
 import { listDatabases, appDatabase } from '../../db.js';
 import { dbLabel } from '../../dbLabels.js';
 import { financeProjects, scopeFinanceSql } from '../../financeAccess.js';
@@ -57,9 +57,11 @@ function enforceGroupedOnly(rule, written) {
   const hits = groupedColumnsIn(rule, sql);
   if (!hits.length) return;
   const refuse = (why) => { throw new Error(`Prism gives ${rule.what} only as totals or averages across a group, never for one person. ${why} If the question is about one person's amount, do not try another way: tell the person Prism does not give this out.`); };
-  for (const h of hits) if (!insideAggregate(sql, h.at)) refuse(`Use ${h.c} only inside SUM, AVG, MIN, MAX or COUNT (to filter on it, use a CASE inside the aggregate or HAVING).`);
+  // "<amount> IS NOT NULL" (or IS NULL) says only whether there is an amount; a pay table needs it in WHERE so that
+  // its count of consultants covers the same rows as the figure (access.js, smallGroupGuardMissing).
+  for (const h of hits) if (!insideAggregate(sql, h.at) && !isNullTest(sql, h.at, h.c)) refuse(`Use ${h.c} only inside SUM, AVG, MIN, MAX or COUNT (to filter on it, use a CASE inside the aggregate or HAVING; ${h.c} IS NOT NULL keeps the rows that have one).`);
   // SUM(amount) OVER (...) gives a figure on every row, which is one invoice or one rate (review, 11 Dec 2026).
-  if (/\bOVER\b/i.test(sql)) refuse('Window functions (OVER) cannot be used with these amounts.');
+  if (/\bOVER\b/i.test(sql.replace(/`[^`]*`/g, '``'))) refuse('Window functions (OVER) cannot be used with these amounts.'); // not a word in a backticked name
   // Counting how many people or rows a group holds gives nothing away, and the "fewer than 5" rule needs it.
   const counted = sql.replace(new RegExp(`\\bCOUNT\\s*\\(\\s*DISTINCT\\s+[${ID}.\`]+\\s*\\)`, 'gi'), ' ');
   for (const p of rule.people) if (word(p).test(counted)) refuse(`A query that reads these amounts cannot also use ${p}.`);
@@ -92,37 +94,78 @@ function commaInFrom(sql, at) {
 }
 const withoutQuoted = (sql) => sql.replace(/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"/g, "''");
 
+// What the printed-table check needs from the schema (access.js, smallGroupGuardMissing): the rule's columns that
+// every table holding them declares NOT NULL, and which table holds which column. Empty when it cannot be read,
+// which makes the check stricter, not looser.
+async function payColumnInfo(database) {
+  const rule = groupedOnly(database);
+  let schema;
+  try { schema = await loadSchema(database); } catch { return {}; }
+  const cols = new Map(schema.tables.map((t) => [t.name, new Set(t.columns.map((c) => c.name.toLowerCase()))]));
+  const notNull = new Set((rule?.columns || []).filter((c) => {
+    const found = schema.tables.flatMap((t) => t.columns.filter((x) => x.name.toLowerCase() === c));
+    return found.length > 0 && found.every((x) => x.nullable === false);
+  }));
+  return { notNull, holds: (table, column) => (cols.has(table) ? cols.get(table).has(String(column).toLowerCase()) : undefined) };
+}
+
 // What run_sql tells the model instead of printing a table (show_table) whose query reads grouped-only figures
 // without turning small groups into 'fewer than 5' itself (access.js, smallGroupGuardMissing); null when the table
 // may be printed. Checks the chat's database and those linked to it, like enforceVisibility. The example keeps the
 // table prefix the query gave the amount (i.total_amount): each table with these amounts has its own employee_code,
-// and so does consultant_engagements, so a bare employee_code fails as ambiguous in a join.
-async function unprintedTableNote(ctx, sql) {
+// and so does consultant_engagements, so a bare employee_code fails as ambiguous in a join. `columnInfo` is for
+// tests, which have no schema.
+async function unprintedTableNote(ctx, sql, { columnInfo = payColumnInfo } = {}) {
   for (const db of [ctx.database, ...(await linkedDatabases(ctx.user, ctx.database))]) {
-    const miss = smallGroupGuardMissing(db, sql);
+    if (!groupedOnly(db)) continue;
+    const info = await columnInfo(db);
+    const miss = smallGroupGuardMissing(db, sql, info);
     if (!miss) continue;
     const { unit, counter } = miss.rule;
     const plain = blankStrings(sql);
     const agg = insideAggregate(plain, miss.at);
+    const fn = agg && agg !== 'COUNT' ? agg : 'SUM';
     const q = qualifierBefore(sql, miss.at);
     const prefix = q ? `${q}.` : '';
-    const figure = `ROUND(${agg && agg !== 'COUNT' ? agg : 'SUM'}(${prefix}${miss.column}))`;
+    const figure = `ROUND(${fn}(${prefix}${miss.column}))`;
     const guard = `CASE WHEN COUNT(DISTINCT ${prefix}${counter}) < 5 THEN 'fewer than 5' ELSE ${figure} END`;
-    const after = `Run the query again that way (and show_table) to print it, and do not quote figures from this result: it still shows the small groups.`;
+    // An amount that can be empty: the count must cover only the rows that have one (SUM and AVG skip the rest).
+    const mayBeNull = !info.notNull?.has(miss.column.toLowerCase());
+    const keep = (p) => (mayBeNull ? `Also keep only the rows that have an amount: add ${p}${miss.column} IS NOT NULL to that query's WHERE, joined with AND. ` : '');
+    const after = `Run the query again that way (and show_table) to print it, and do not quote figures from this result: some of them may cover fewer than 5 ${unit}.`;
+    if (miss.totals) {
+      const how = miss.why === 'levels'
+        ? `It reads ${miss.column} at more than one level of the query (a subquery, a joined table or a WITH table as well as the groups), so a figure across the groups can sit beside them: a total, a running total or a share of the total.`
+        : `It puts a figure across its groups beside them: a total or subtotal row (WITH ROLLUP, a UNION branch) or a window function (OVER), such as a running total or a share of the total.`;
+      return `This table was not printed. ${how} When a group is shown as 'fewer than 5', that figure and the groups shown give the hidden group's figure. ` +
+        `Print the groups alone, from one query that reads the amounts at one level, with no WITH ROLLUP, UNION or OVER (sort with ORDER BY; for two kinds of amount, one query each). Give a total, running total or share (in the text or a table) only when no group in the breakdown is shown as 'fewer than 5' or left out for being small. Run the query again that way (and show_table) to print it.`;
+    }
+    if (miss.unfiltered) {
+      return `This table was not printed. Some rows have no ${miss.column} (NULL), and the query's WHERE does not leave them out: COUNT(DISTINCT ${prefix}${counter}) then counts the ${unit} of those rows too, but ${fn} leaves them out, so a figure can cover fewer than 5 ${unit} while the count says 5 or more. ` +
+        `Add ${prefix}${miss.column} IS NOT NULL to that query's WHERE as a condition of its own, joined to the others with AND (Prism does not read a filter in a join's ON, inside an OR or a CASE, or after BETWEEN), so the count covers the same rows as the figure. ${after}`;
+    }
     if (miss.counted !== undefined) {
-      // A guard that counts another table's consultants (or sits around a subquery): say what to count.
-      const example = prefix ? guard : `CASE WHEN COUNT(DISTINCT i.${counter}) < 5 THEN 'fewer than 5' ELSE ROUND(SUM(i.${miss.column})) END, with i the alias of the table the amount comes from`;
-      return `This table was not printed. Its 'fewer than 5' test must count the ${unit} who have these amounts: COUNT(DISTINCT ...) of ${counter} with the same table prefix as ${miss.column}, with the amount written directly inside that CASE, not in a subquery, for example ${example}. ` +
-        `Counted from another table${miss.counted ? ` (${miss.counted}.${counter})` : ''}, a group can count 5 or more while fewer than 5 of them have these amounts. ${after}`;
+      const example = `CASE WHEN COUNT(DISTINCT i.${counter}) < 5 THEN 'fewer than 5' ELSE ROUND(${fn}(i.${miss.column})) END, with i the alias of the table the amount comes from`;
+      if (miss.why === 'subquery') {
+        return `This table was not printed. ${miss.column} sits in a subquery inside the 'fewer than 5' test, and a subquery can pick any rows, so the test does not show how many ${unit} that figure covers. ` +
+          `Write the amount directly inside the CASE, at the same level as its count, for example ${example}. A total, running total or share of the total is not printed beside the groups: give it from a query of its own, and only when no group is shown as 'fewer than 5'. ${keep('i.')}${after}`;
+      }
+      if (miss.why === 'unclear') {
+        return `This table was not printed. Prism cannot tell which table ${prefix}${miss.column} comes from: ${q ? `${q} is not one of the tables this query's FROM reads (a table of an outer query is summed over that query's groups, not this one's)` : `it has no table prefix, and the tables its own query level reads do not settle it (several of them, or only DUAL, a subquery or a WITH table, which leave the name to an outer query's table, summed over that query's groups)`}. ` +
+          `Prefix ${counter} and ${miss.column} with the alias of the same table, in the same CASE, for example ${example}. ${keep('i.')}${after}`;
+      }
+      return `This table was not printed. Its 'fewer than 5' test must count the ${unit} who have these amounts: COUNT(DISTINCT ...) of ${counter} with the same table prefix as ${miss.column}, for example ${prefix ? guard : example}. ` +
+        `Counted from another table${miss.counted ? ` (${miss.counted}.${counter})` : ''}, a group can count 5 or more while fewer than 5 of them have these amounts. ${keep(prefix || 'i.')}${after}`;
     }
     if (miss.conditional) {
-      return `This table was not printed. It takes ${miss.column} over part of each group inside the aggregate (SUM(CASE WHEN …), SUM(IF(…)), a column per month or status), and that part can hold fewer than 5 ${unit} even when the whole group holds more. ` +
-        `Put the condition in WHERE instead, or write the table long: one row per group and month (or status), GROUP BY both, with each figure as ${guard}. ${after}`;
+      return `This table was not printed. It takes ${miss.column} over part of each group inside the aggregate (SUM(CASE WHEN …), SUM(IF(…)), another column beside the amount, a column per month or status), and that part can hold fewer than 5 ${unit} even when the whole group holds more. ` +
+        `Put the condition in WHERE instead, or write the table long: one row per group and month (or status), GROUP BY both, with each figure as ${guard}. ${keep(prefix)}${after}`;
     }
     // With no prefix to copy, a join still needs one: several of these tables have their own employee_code.
     const joined = !prefix && /\bJOIN\b|\bFROM\s+(?:(?!\b(?:WHERE|GROUP|HAVING|ORDER|LIMIT|UNION)\b)[^()])*?,/i.test(plain);
     return `This table was not printed. The app prints a table exactly as the query returns it, so a table of these amounts by group must replace every group of fewer than 5 ${unit} inside the query itself, for example ${guard}. ` +
       (joined ? `In a join, prefix ${counter} and the amount with the alias of the table the amount comes from, for example i.${counter} and i.${miss.column}. ` : '') +
+      keep(prefix || (joined ? 'i.' : '')) +
       `Every use of these amounts in the query, HAVING and ORDER BY included, must sit inside such a CASE; to sort by the figure, write ORDER BY <its column name> + 0 DESC (the groups shown as 'fewer than 5' then sort last). ${after}`;
   }
   return null;
@@ -455,6 +498,13 @@ export default {
         // whose query does not hide small groups itself is not queued; the model gets the preview and a note instead
         // (11 Dec 2026).
         let content = renderResult(result, result.allRows);
+        // A breakdown that hides small groups: a total beside them gives them away, so say so where it matters
+        // (third re-check, 11 Dec 2026). Any result with a 'fewer than 5' cell, pay or other grouped-only figures,
+        // spelt as loosely as the guard accepts it; and a pay query that leaves small groups out with HAVING, whose
+        // groups are just as easy to find by subtraction (fifth re-check, 14 Dec 2026).
+        const hidesGroups = (result.allRows || result.rows).some((row) => Object.values(row).some((v) => typeof v === 'string' && /\bfewer\s+than\s+5\b/i.test(v)));
+        const payRule = groupedOnly(ctx.database);
+        const dropsGroups = !hidesGroups && !!payRule && /\bHAVING\b/i.test(blankStrings(sql)) && groupedColumnsIn(payRule, blankStrings(sql)).length > 0;
         // Pay figures by group whose query does not hide small groups itself (access.js, smallGroupGuardMissing) are
         // neither printed as a table nor drawn as a chart (11 Dec 2026).
         const chartsOn = (await getSetting('charts.enabled', '0')) === '1';
@@ -469,6 +519,8 @@ export default {
             content += `\n\n[The ${Math.min(result.rowCount, cap)} rows of this result will be printed for the user as a table directly below your answer. Do not retype them. Write a short lead-in and observations only.]`;
           }
         }
+        if (hidesGroups) content += "\n\n[Some groups in this result are shown as 'fewer than 5'. Give no total, subtotal or other figure that includes them, in the text or a table: the total minus the groups shown would give their figure.]";
+        if (dropsGroups) content += "\n\n[This query leaves groups out with HAVING. Give no total, subtotal or other figure that includes the groups left out, in the text or a table: the total minus the groups shown would give their figure.]";
         // Charts (and the map, which is a chart of schools) are drawn only when the admin setting is on.
         const chart = chartsOn && !unprinted ? suggestChart(result.rows) : null;
         const map = chart ? await suggestMap(chart).catch(() => null) : null;

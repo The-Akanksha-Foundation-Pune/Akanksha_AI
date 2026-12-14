@@ -22,7 +22,7 @@ const EFFORT = 'low';
 const SAVE_1H = { type: 'ephemeral', ttl: '1h' };
 const MAX_TABLES_PER_DB = 80;
 const CATALOG_TTL_MS = 10 * 60_000;
-const catalogs = new Map(); // role and the person's own access list -> { at, names, text }
+const catalogs = new Map(); // role, the person's own access list and finance access -> { at, names, text, donors }
 
 // One-line descriptions that table names alone cannot convey. An app_settings key dbinfo.<name> overrides an entry.
 // Sources: AFDW and tether_forms from the project notes; Netsuite and akanksha_production from test questions on
@@ -49,7 +49,6 @@ export const DB_HINTS = {
   access_portal: 'access management portal: applications, roles, permissions and who holds which access',
 };
 
-// "name (N tables): t1, t2, …" per visible database. An optional app_settings key dbinfo.<name> adds a one-line description.
 // The donors on record, for the picker: "Who is the POC for Apple?" names no topic, and only the donor list
 // says that Apple is a donor (user request, 11 Dec 2026). Read-only; refreshed with the catalog.
 async function donorNames() {
@@ -63,6 +62,7 @@ async function donorNames() {
   }
 }
 
+// "name (N tables): t1, t2, …" per visible database. An optional app_settings key dbinfo.<name> adds a one-line description.
 async function catalogFor(user) {
   // The catalog depends on the role, the person's own databases and tables, and on Kaleidoscope finance access
   // (none, some projects, all).
@@ -165,7 +165,13 @@ export async function pickDatabase(user, question, { current = '', previous = ''
           (staying
             ? `This is a follow-up in a conversation that is using ${staying}.${previous ? ` The previous question was: "${String(previous).replace(/\s+/g, ' ').slice(0, 300)}".` : ''} ` +
               `A follow-up that refines, breaks down, corrects or continues the previous question stays on ${staying}, as does anything short or ambiguous. ` +
-              `Reply with another database only when the new question is clearly about a different kind of data that ${staying} does not hold. `
+              `Reply with another database only when the new question is clearly about a different kind of data that ${staying} does not hold. ` +
+              // Main had this text in front of the rules and the donor list, which then had the last word; here it
+              // comes after them (it is the one part that changes per chat), so it says they still decide, naming
+              // only the ones this prompt has.
+              (rules && donors ? 'The rules from the data owners and the donor list above still decide where a question goes, follow-up or not. '
+                : rules ? 'The rules from the data owners above still decide where a question goes, follow-up or not. '
+                  : donors ? 'The donor list above still decides where a question about a donor goes, follow-up or not. ' : '')
             : '') +
           `If none clearly fits, reply with ${fallback}.`,
       },

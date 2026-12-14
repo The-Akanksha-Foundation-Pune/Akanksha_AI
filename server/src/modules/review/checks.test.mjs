@@ -107,6 +107,84 @@ assert.ok(!razZeros(`WITH ${FILTERED}, s AS (SELECT * FROM r) SELECT AVG(compreh
 // Still flagged: the same chain unfiltered, and the table read straight beside a * over city.
 assert.ok(razZeros('WITH r AS (SELECT * FROM raz_assessment_data), s AS (SELECT * FROM r) SELECT AVG(comprehension_score) FROM s'));
 assert.ok(razZeros('WITH s AS (SELECT * FROM city) SELECT s.city_name, AVG(r.comprehension_score) FROM raz_assessment_data r JOIN s ON s.school_name = r.school_name GROUP BY s.city_name'));
+// Second re-check, 11 Dec 2026: a WHEN or IF() test that gives NULL counts only as an OR chain; with AND the zeros
+// outside it stay. A copy of the table (raz_assessment_data_backup_...) read with * brings the score too. A long
+// chain of WITH tables that name each other is left unjudged instead of taking too long.
+assert.ok(razZeros("SELECT AVG(CASE WHEN (comprehension IS NULL OR attendance = 'A') AND grade_name = 'KG' THEN NULL ELSE comprehension_score END) FROM raz_assessment_data"));
+assert.ok(razZeros("SELECT AVG(CASE WHEN grade_name = 'KG' AND comprehension IS NULL THEN NULL ELSE comprehension_score END) FROM raz_assessment_data"));
+assert.ok(!razZeros("SELECT AVG(IF(comprehension IS NULL OR attendance = 'A', NULL, comprehension_score)) FROM raz_assessment_data"));
+assert.ok(!razZeros('SELECT AVG(IF(ISNULL(comprehension), NULL, comprehension_score)) FROM raz_assessment_data'));
+assert.ok(!razZeros("SELECT AVG(CASE WHEN comprehension IS NULL OR attendance = 'A' THEN NULL ELSE comprehension_score END) FROM raz_assessment_data"));
+assert.ok(razZeros('WITH f AS (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT AVG(b.comprehension_score) FROM f JOIN (SELECT * FROM raz_assessment_data_backup_20260910) b ON b.student_id = f.student_id'));
+const withChain = Array.from({ length: 40 }, (_, i) => `t${i + 1} AS (SELECT * FROM t${i} a JOIN t${i} b ON a.student_id = b.student_id)`).join(', ');
+const started = Date.now();
+assert.ok(razZeros(`WITH t0 AS (SELECT * FROM raz_assessment_data), ${withChain} SELECT AVG(comprehension_score) FROM t40`));
+assert.ok(Date.now() - started < 2000);
+// Third re-check, 11 Dec 2026. WITH tables that each read the two before them are worked out once each (they were
+// left unjudged); a WITH table named like the table is not the table; the WHEN and IF() tests are read as words and
+// brackets: a NOT IN, NOT LIKE or bracketed AND beside the null test is fine, IS NULL IS FALSE or = 0 turns it round.
+const branching = (base) => `WITH t0 AS (${base}), t1 AS (${base}), ${Array.from({ length: 40 }, (_, i) => `t${i + 2} AS (SELECT a.* FROM t${i + 1} a JOIN t${i} b ON b.student_id = a.student_id)`).join(', ')} SELECT AVG(comprehension_score) FROM t41`;
+const branchStart = Date.now();
+assert.ok(razZeros(branching('SELECT * FROM raz_assessment_data')));
+assert.ok(!razZeros(branching('SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL')));
+assert.ok(razZeros(branching('SELECT * FROM city').replace('FROM t41', 'FROM t41 JOIN raz_assessment_data r ON r.school_name = t41.school_name')));
+assert.ok(Date.now() - branchStart < 1000, `branching WITH tables took ${Date.now() - branchStart} ms`);
+assert.ok(!razZeros('WITH raz_assessment_data_kg AS (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL) SELECT AVG(comprehension_score) FROM raz_assessment_data_kg'));
+assert.ok(razZeros('WITH raz_assessment_data_kg AS (SELECT * FROM raz_assessment_data) SELECT AVG(comprehension_score) FROM raz_assessment_data_kg'));
+assert.ok(!razZeros('WITH RECURSIVE r AS (SELECT * FROM raz_assessment_data WHERE comprehension IS NOT NULL UNION ALL SELECT * FROM r WHERE 1 = 0) SELECT AVG(comprehension_score) FROM r'));
+for (const when of ["comprehension IS NULL OR level_assessed NOT IN ('AA', 'Not AA')", "level_assessed NOT LIKE 'A%' OR comprehension IS NULL", "comprehension IS NULL OR (attendance = 'A' AND grade_name = 'KG')", "(comprehension IS NULL) OR attendance = 'A'", 'r.comprehension <=> NULL', "comprehension IS NULL OR NOT attendance = 'P'"]) {
+  assert.ok(!razZeros(`SELECT AVG(CASE WHEN ${when} THEN NULL ELSE comprehension_score END) FROM raz_assessment_data r`), when);
+  assert.ok(!razZeros(`SELECT AVG(IF(${when}, NULL, comprehension_score)) FROM raz_assessment_data r`), when);
+}
+for (const when of ['comprehension IS NULL IS FALSE', '(comprehension IS NULL) = 0', 'NOT comprehension IS NULL', "NOT (comprehension IS NULL OR attendance = 'A')", "comprehension IS NULL AND attendance = 'A'", 'comprehension IS NULL XOR 1']) {
+  assert.ok(razZeros(`SELECT AVG(CASE WHEN ${when} THEN NULL ELSE comprehension_score END) FROM raz_assessment_data`), when);
+  assert.ok(razZeros(`SELECT AVG(IF(${when}, NULL, comprehension_score)) FROM raz_assessment_data`), when);
+}
+assert.ok(razZeros('SELECT AVG(IF(comprehension IS NULL, comprehension_score, NULL)) FROM raz_assessment_data')); // NULL for the assessed
+const longIf = `SELECT AVG(IF(comprehension IS NULL OR grade_name IN (${Array(5000).fill("'x'").join(', ')}), NULL, comprehension_score)) FROM raz_assessment_data`;
+const ifStart = Date.now();
+assert.ok(!razZeros(longIf));
+assert.ok(Date.now() - ifStart < 1000, `a long IF() took ${Date.now() - ifStart} ms`);
+// Fourth re-check (14 Dec 2026): a not-null test in the AVG no longer passes when the same argument gives the
+// unassessed children a value again. What counts is the branch such a row reaches.
+for (const avg of [
+  'CASE WHEN comprehension IS NOT NULL THEN comprehension_score ELSE 0 END',
+  'IF(comprehension IS NOT NULL, comprehension_score, 0)',
+  'COALESCE(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END, 0)',
+  'IFNULL(IF(comprehension IS NOT NULL, comprehension_score, NULL), 0)',
+  'ROUND(COALESCE(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END, 0), 1)',
+  'IF(comprehension IS NOT NULL, NULL, comprehension_score)', // the wrong way round
+  "CASE WHEN comprehension IS NOT NULL THEN comprehension_score WHEN attendance = 'P' THEN 0 END",
+  "CASE WHEN comprehension IS NOT NULL AND attendance = 'P' THEN comprehension_score ELSE 0 END",
+  'comprehension_score * (comprehension IS NOT NULL)', // 0 for them, not NULL
+  'CASE WHEN 0 BETWEEN 0 AND comprehension IS NOT NULL THEN comprehension_score END', // 0 BETWEEN 0 AND 0 is met
+  "CASE attendance WHEN 'P' THEN comprehension_score END",
+  'NULLIF(comprehension_score, 0)', // drops real zeros too; the rule asks for comprehension IS NOT NULL
+]) assert.ok(razZeros(`SELECT grade, AVG(${avg}) FROM raz_assessment_data GROUP BY grade`), avg);
+for (const avg of [
+  'CASE WHEN comprehension IS NOT NULL THEN comprehension_score ELSE NULL END',
+  'IF(comprehension IS NOT NULL, comprehension_score, NULL)',
+  "CASE WHEN r.comprehension IS NOT NULL AND r.attendance = 'P' THEN r.comprehension_score END",
+  'CASE WHEN AFDW.r.comprehension IS NOT NULL THEN comprehension_score END',
+  'CASE WHEN NOT ISNULL(comprehension) THEN comprehension_score END',
+  'CASE WHEN NOT (comprehension IS NULL) THEN comprehension_score END',
+  "CASE WHEN comprehension IS NOT NULL THEN CASE WHEN grade_name = 'KG' THEN comprehension_score ELSE comprehension_score + 0 END END",
+  'ROUND(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END, 1)',
+  'CASE WHEN comprehension IS NOT NULL THEN comprehension_score END * 1.0',
+  'DISTINCT CASE WHEN comprehension IS NOT NULL THEN comprehension_score END',
+  'CAST(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END AS DECIMAL(6, 2))',
+  "CASE comprehension WHEN 'x' THEN comprehension_score END", // NULL never equals 'x'
+  "CASE WHEN comprehension <> '' THEN comprehension_score END",
+  "CASE WHEN comprehension BETWEEN 'A' AND 'Z' THEN comprehension_score END",
+  'COALESCE(CASE WHEN comprehension IS NOT NULL THEN comprehension_score END, NULL)',
+  "IF(attendance = 'A' OR ISNULL(comprehension), NULL, comprehension_score)",
+]) assert.ok(!razZeros(`SELECT grade, AVG(${avg}) FROM raz_assessment_data r GROUP BY grade`), avg);
+assert.ok(!razZeros('SELECT grade, AVG(comprehension_score) FROM raz_assessment_data WHERE NOT ISNULL(comprehension) GROUP BY grade'));
+const deepCase = `SELECT AVG(${'CASE WHEN comprehension IS NOT NULL THEN '.repeat(400)}comprehension_score${' END'.repeat(400)}) FROM raz_assessment_data`;
+const caseStart = Date.now();
+razZeros(deepCase);
+razZeros(`SELECT AVG(${Array(3000).fill('comprehension_score').join(' + ')}) FROM raz_assessment_data`);
+assert.ok(Date.now() - caseStart < 1000, `deep CASEs and a long sum took ${Date.now() - caseStart} ms`);
 
 // Budget's grand-total row left out with a filter on Type, which is blank from April 2026: the whole year goes.
 const typeDrops = (sql) => budgetKinds(sql).includes('rule_budget_type_filter');
@@ -130,6 +208,22 @@ assert.ok(!typeDrops(`${SPEND} AND (e.Type <> 'Overall Total' OR e.Type IS NULL)
 assert.ok(!typeDrops(`${SPEND} AND (ISNULL(Type) OR Type NOT IN ('Overall Total'))`));
 assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL OR Type NOT LIKE 'Overall%')`));
 assert.ok(!kinds(freeChecks({ answer: 'x', database: 'Finance', queries: [{ sql: `${SPEND} AND Type <> 'Overall Total'` }], reruns: [] })).includes('rule_budget_type_filter'));
+// Second re-check, 11 Dec 2026: other forms that keep the blank rows (brackets round each side, ||, Type = '' between
+// them, NOT (Type = ...) beside IS NULL) are not flagged; the NOT form alone still is.
+assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL OR Type = '' OR Type <> 'Overall Total')`));
+assert.ok(!typeDrops(`${SPEND} AND ((Type IS NULL) OR (Type <> 'Overall Total'))`));
+assert.ok(!typeDrops(`${SPEND} AND (Type IS NULL || Type <> 'Overall Total')`));
+assert.ok(!typeDrops(`${SPEND} AND (NOT (Type = 'Overall Total') OR Type IS NULL)`));
+assert.ok(typeDrops(`${SPEND} AND (Type = '' OR Type <> 'Overall Total')`)); // '' is not the blank: NULL is
+// Third re-check, 11 Dec 2026: a filter laid out over many indented lines is read in a moment (eight lines took 17 s).
+const laidOut = (first, last, n = 40) => `${SPEND}\n  AND (\n      ${first}\n${Array.from({ length: n }, (_, i) => `      OR Type = 'Kind ${i}'`).join('\n')}\n      OR ${last}\n  )`;
+const layoutStart = Date.now();
+assert.ok(!typeDrops(laidOut('Type IS NULL', "Type = 'Kind last'")));
+assert.ok(!typeDrops(laidOut('Type IS NULL', "Type <> 'Overall Total'")));
+assert.ok(!typeDrops(laidOut("Type <> 'Overall Total'", 'ISNULL(Type)')));
+assert.ok(typeDrops(laidOut("Type = 'Kind first'", "Type <> 'Overall Total'")));
+assert.ok(typeDrops(laidOut('(Type IS NULL', "Type = 'x') AND (Type <> 'Overall Total'")));
+assert.ok(Date.now() - layoutStart < 1000, `laid-out filters took ${Date.now() - layoutStart} ms`);
 
 // Hollow, empty and stopped answers.
 assert.ok(kinds(freeChecks({ answer: 'The breakdown is in the table above.', queries: [{ sql: 'SELECT 1' }], reruns: [] })).includes('hollow'));
