@@ -305,7 +305,8 @@ export default function AdminPage({ user, databases }) {
         {tab === 'accuracy' && user.isSuperAdmin && <ReportsPanel />}
         {tab === 'accuracy' && user.isSuperAdmin && <NightlyReview />}
         {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Nightly review']} title="Nightly review settings" />}
-        {tab === 'accuracy' && <AccuracyPanel />}
+        {tab === 'accuracy' && <AccuracyPanel canRun={user.isSuperAdmin} />}
+        {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Accuracy test']} title="Accuracy test settings" />}
         {tab === 'questions' && user.isSuperAdmin && <QuestionsPanel />}
 
         {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Voice', 'Launch film', 'Alerts']} title="Settings" />}

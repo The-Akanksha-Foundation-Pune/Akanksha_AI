@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import SheetGrid from './sheetGrid.jsx'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -74,40 +75,10 @@ function DocxView({ file }) {
   )
 }
 
-// ---------- Excel: a grid with the sheet tabs ----------
-const colLetter = (i) => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s }
+// ---------- Excel and CSV: one grid, column letters, row numbers, sheet tabs ----------
 function SheetsView({ sheets }) {
-  const [tab, setTab] = useState(0)
-  const sheet = sheets[tab] || sheets[0]
-  if (!sheet) return <p className="guide-about">This workbook has no sheets.</p>
-  const width = Math.max(sheet.cols.length, ...sheet.rows.map((r) => r.length))
-  return (
-    <div className="fv-sheet">
-      <div className="fv-scroll">
-        <table className="fv-grid">
-          <colgroup><col style={{ width: 44 }} />{Array.from({ length: width }, (_, i) => <col key={i} style={{ width: sheet.cols[i] || 80 }} />)}</colgroup>
-          <thead><tr><th />{Array.from({ length: width }, (_, i) => <th key={i}>{colLetter(i)}</th>)}</tr></thead>
-          <tbody>
-            {sheet.rows.map((row, r) => (
-              <tr key={r}>
-                <th>{r + 1}</th>
-                {Array.from({ length: width }, (_, c) => {
-                  const cell = row[c] || {}
-                  return <td key={c} title={cell.v && cell.v.length > 30 ? cell.v : undefined} style={{ fontWeight: cell.b ? 700 : undefined, fontStyle: cell.i ? 'italic' : undefined, color: cell.c, background: cell.f, textAlign: cell.a }}>{cell.v}</td>
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {(sheet.cut || sheet.colsCut) && <p className="fv-more">Showing the first {sheet.rows.length} of {sheet.total} rows{sheet.colsCut ? ' and the first 40 columns' : ''}. Download the file for all of it.</p>}
-      </div>
-      {sheets.length > 1 && (
-        <div className="fv-tabs" role="tablist">
-          {sheets.map((s, i) => <button key={s.name + i} type="button" role="tab" aria-selected={i === tab} className={i === tab ? 'on' : ''} onClick={() => setTab(i)}>{s.name}</button>)}
-        </div>
-      )}
-    </div>
-  )
+  if (!sheets?.length) return <p className="guide-about">This workbook has no sheets.</p>
+  return <SheetGrid sheets={sheets} />
 }
 
 // ---------- Slides: each slide drawn to scale from its shapes ----------

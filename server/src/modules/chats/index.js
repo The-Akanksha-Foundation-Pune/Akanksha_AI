@@ -129,8 +129,11 @@ export async function maybeCompact(conversationId, historyTurns) {
 // Also since 11 Dec 2026 (found when the changes above were reviewed):
 //  - the database is the one the answer was worked out on (api_requests.database_name), not the chat's database
 //    now: Auto mode moves a chat to other records, and its first answer was then reused for those;
-//  - only the answer to a chat's first question: reuse happens only for a new chat's first question, and a
-//    follow-up's answer leans on the turns before it ("and by grade?");
+//  - only the answer to a chat's first question (no question or answer before it in its chat): reuse happens only
+//    for a new chat's first question, and a follow-up's answer leans on the turns before it ("and by grade?"; one
+//    copied into a new chat began "I also need to correct my earlier replies");
+//  - not from before that database's table scope last changed (the scope.<db> row, or scope_changed.<db>, which
+//    the admin scope route writes on every save): it was answered with other tables in view;
 //  - not an answer someone reported as wrong (answer_reports, migration 018: a thumbs down, an admin's "Mark as
 //    wrong" or the nightly review), matched on its text like a thumbs down, unless the report was dismissed;
 //  - not a "Prism cannot answer this for you" reply from the new-chat tool (extras.noAccess): it depends on the
@@ -150,7 +153,10 @@ export async function findRecentAnswer(userId, database, question, hours, notBef
         AND EXISTS (SELECT 1 FROM api_requests r WHERE r.message_id = a.id AND r.database_name = ?) -- written by the model, on this database
         AND NOT EXISTS (SELECT 1 FROM api_requests t WHERE t.message_id = a.id AND t.stop_reason = 'max_tokens') -- cut off mid-answer
         AND NOT EXISTS (SELECT 1 FROM messages p
-                         WHERE p.conversation_id = u.conversation_id AND p.role = 'user' AND p.created_at < u.created_at) -- the chat's first question
+                         WHERE p.conversation_id = u.conversation_id AND p.role IN ('user', 'assistant') AND p.id <> u.id
+                           AND p.created_at < u.created_at) -- the chat's first question
+        AND a.created_at >= COALESCE((SELECT MAX(s.updated_at) FROM app_settings s
+                                       WHERE s.setting_key IN (CONCAT('scope.', ?), CONCAT('scope_changed.', ?))), '1970-01-01') -- after the last scope change
         AND NOT EXISTS (SELECT 1 FROM feedback f JOIN messages m2 ON m2.id = f.message_id
                          WHERE f.rating = -1 AND m2.role = 'assistant' AND m2.content = a.content) -- thumbed down, here or on a copy
         ${reportsTable ? `AND NOT EXISTS (SELECT 1 FROM answer_reports ar
@@ -163,7 +169,7 @@ export async function findRecentAnswer(userId, database, question, hours, notBef
                          WHERE x.conversation_id = u.conversation_id AND x.role = 'user' AND x.id <> u.id
                            AND x.created_at >= u.created_at AND x.created_at <= a.created_at)
       ORDER BY a.created_at DESC LIMIT 1`,
-    [userId, question, hours, notBefore || new Date(0), database],
+    [userId, question, hours, notBefore || new Date(0), database, database, database],
   );
   let rows;
   try {
