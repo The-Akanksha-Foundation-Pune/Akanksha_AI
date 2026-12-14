@@ -97,6 +97,7 @@ const EDITABLE = [
   { key: 'review.effort', group: 'Nightly review', label: 'How hard it thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'low', help: 'Higher catches subtler mistakes and costs more.' },
   { key: 'review.max_answers', group: 'Nightly review', label: 'Answers per night, at most', kind: 'number', def: 150, min: 1, max: 1000, help: 'A busy day has about 110 answers. Answers beyond this are not reviewed.' },
   { key: 'review.max_usd', group: 'Nightly review', label: 'Spend per night, at most (USD)', kind: 'number', def: 3, min: 1, max: 50, help: 'The run stops when it has spent this much.' },
+  { key: 'eval.max_usd', group: 'Accuracy test', label: 'Spend per accuracy test, at most (USD)', kind: 'number', def: 5, min: 1, max: 50, help: 'A test whose estimate is above this is refused, and a running test stops asking new questions once it has spent this much. A test of every question cost about $0.60 to $0.90 in December 2026.' },
   { key: 'answers.cache_hours', group: 'Answers', label: 'Reuse an identical answer for (hours)', kind: 'number', def: 24, min: 0, max: 168, help: 'If the same person asks the exact same question on the same database within this window, the earlier answer is shown again at no cost. 0 turns it off.' },
   { key: 'export.smart_slides', group: 'Answers', label: 'Slides and pages: read the answer first', kind: 'boolean', def: 1, help: 'When someone clicks Download as slides or Download / Open as page, one short model call reads the answer in its chat and plans it (titles, key figures, look). Off: the deck or page is cut from the answer\'s own headings, with no model call. The call is charged to the person\'s credit.' },
   { key: 'export.page_effort', group: 'Answers', label: 'Pages: how hard the model thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'medium', help: 'When someone opens or downloads a page made from an answer, the model thinks about the reader and the shape of the data before it designs the page. Higher takes longer (medium: about 15 to 40 seconds) and costs a little more; low is closest to the slides.' },
@@ -119,7 +120,7 @@ const EDITABLE = [
   { key: 'learned.auto_approve', group: 'Learning', label: 'Thumbs up approves at once', kind: 'boolean', def: 1, help: 'On: a thumbs up makes the question and SQL usable as an example immediately. Off: it waits in the approval queue below.' },
   { key: 'learned.max_examples', group: 'Learning', label: 'Examples per question', kind: 'number', def: 3, min: 0, max: 10, help: 'How many confirmed past questions Claude is shown for a similar new question.' },
 ];
-const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Launch film', 'Learning', 'Alerts'];
+const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Launch film', 'Learning', 'Alerts', 'Nightly review', 'Accuracy test'];
 
 function normalise(def, raw) {
   if (def.kind === 'boolean') return raw === true || raw === 1 || raw === '1' || raw === 'true' ? '1' : '0';
@@ -200,6 +201,12 @@ router.post('/scope', requireSuperAdmin, async (req, res) => {
         [key, JSON.stringify(list), `Tables the model may query in ${database}`, req.user.id],
       );
     }
+    // When the scope last changed, kept apart from the scope row (which "all tables" deletes), so answer reuse
+    // skips answers given with other tables in view (findRecentAnswer).
+    await appPool().query(
+      'INSERT INTO app_settings (setting_key, setting_value, description, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP',
+      [`scope_changed.${database}`, new Date().toISOString(), `When the table scope of ${database} last changed`, req.user.id],
+    );
     await allSettings(true);
     res.json({ ok: true });
   } catch (err) {

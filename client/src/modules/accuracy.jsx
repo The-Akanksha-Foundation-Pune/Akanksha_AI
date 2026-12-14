@@ -1,10 +1,13 @@
-// Admin > Accuracy: what each eval run found (`npm run eval --prefix server`, migration 015). Read-only:
-// runs are started from the command line; this page shows the pass rate per run, which test questions
-// passed or failed in the latest runs, and for one run each answer with the checks it missed.
-import { Fragment, useEffect, useState } from 'react'
+// Admin > Accuracy: what each eval run found (migration 015). Runs are started by a super admin from the
+// "Run accuracy test" card at the top (evalRun.jsx, since 14 Dec 2026) or from the command line
+// (`npm run eval --prefix server`); this page shows the pass rate per run, which test questions passed or
+// failed in the latest runs, and for one run each answer with the checks it missed. A run in progress is
+// reloaded as its results arrive.
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import ExpandableTable from './expandTable.jsx'
+import RunAccuracyTest from './evalRun.jsx'
 
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 const money = (v) => `$${Number(v || 0).toFixed(v >= 10 ? 2 : 3)}`
@@ -12,21 +15,22 @@ const modelName = (m) => (m ? m.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/,
 const pct = (r) => (r.cases_total ? Math.round((100 * r.passed) / r.cases_total) : 0)
 const MARK = { pass: '✓', fail: '✗', error: '!' }
 
-function RunDetail({ id }) {
+function RunDetail({ id, version }) {
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(null)
+  useEffect(() => { setD(null); setError(''); setOpen(null) }, [id])
   useEffect(() => {
     let live = true
-    setD(null); setError(''); setOpen(null)
     fetch(`/api/modules/admin/evals/${id}`)
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not load'); return j })
       .then((j) => live && setD(j))
       .catch((e) => live && setError(e.message))
     return () => { live = false }
-  }, [id])
+  }, [id, version])
   if (error) return <div className="error-text">{error}</div>
   if (!d) return <div className="muted small">Loading…</div>
+  if (!d.results.length) return <div className="muted small">No answers checked yet.</div>
   return (
     <div className="admin-table-wrap q-table">
       <table className="rows">
@@ -48,7 +52,7 @@ function RunDetail({ id }) {
                   <tr className="q-open"><td colSpan={5}><div className="q-detail">
                     <div className="q-block">
                       <div className="q-label">Checks</div>
-                      <ul className="ev-checks">{r.checks.map((c, i) => <li key={i} className={c.ok ? 'ok' : 'bad'}>{c.ok ? '✓' : '✗'} {c.name}{c.detail ? <span className="muted"> · {c.detail}</span> : null}</li>)}</ul>
+                      <ul className="ev-checks">{r.checks.map((c, i) => <li key={i} className={c.ok ? 'ok' : 'bad'}>{c.ok ? '✓' : '✗'} {c.name}{c.detail && (!c.ok || /\d+\/\d+ found/.test(c.detail)) ? <span className="muted"> · {c.detail}</span> : null}</li>)}</ul>
                     </div>
                     <div className="q-block">
                       <div className="q-label">Prism's answer</div>
@@ -79,16 +83,26 @@ function RunDetail({ id }) {
   )
 }
 
-export default function AccuracyPanel() {
+export default function AccuracyPanel({ canRun = false }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [run, setRun] = useState(null)
-  useEffect(() => {
+  const [version, setVersion] = useState(0) // bumps as a run in progress checks more answers
+  const load = useCallback((pick) => {
     fetch('/api/modules/admin/evals')
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not load'); return j })
-      .then((j) => { setData(j); setRun(j.runs[0]?.id ?? null) })
+      .then((j) => { setData(j); setRun((cur) => pick ?? cur ?? j.runs[0]?.id ?? null); setVersion((v) => v + 1) })
       .catch((e) => setError(e.message))
   }, [])
+  useEffect(() => { load() }, [load])
+  // While a run goes on, follow it: its row in the list and its answers below update as they come in.
+  const [following, setFollowing] = useState({ id: null, done: -1 })
+  const onProgress = (p) => {
+    if (!p.runId || (p.runId === following.id && p.done === following.done)) return
+    setFollowing({ id: p.runId, done: p.done })
+    load(p.runId !== following.id ? p.runId : undefined)
+  }
+  const onFinished = (id) => { setFollowing({ id: null, done: -1 }); load(id || undefined) }
 
   if (error) return <section className="admin-card"><div className="error-text">{error}</div></section>
   if (!data) return <section className="admin-card"><div className="muted small">Loading…</div></section>
@@ -96,7 +110,7 @@ export default function AccuracyPanel() {
     return (
       <section className="admin-card">
         <h2>Accuracy</h2>
-        <p className="note">This needs migration 015 (eval runs). Apply it with <code>npm run migrate --prefix server</code>, then run <code>npm run eval --prefix server</code>.</p>
+        <p className="note">This needs migration 015 (eval runs). Apply it with <code>npm run migrate --prefix server</code>, then run the accuracy test from here or with <code>npm run eval --prefix server</code>.</p>
       </section>
     )
   }
@@ -113,12 +127,14 @@ export default function AccuracyPanel() {
 
   return (
     <>
+      {canRun && <RunAccuracyTest onProgress={onProgress} onFinished={onFinished} />}
       <section className="admin-card">
         <h2>Accuracy runs</h2>
         <p className="note">
-          Each run asks every test question in <code>server/eval/cases.json</code> through Prism, the way a person would, and checks the answer
-          against a query that works out the right figure from today's data. Run it after any change to the rules file, the prompt or the
-          models: <code>npm run eval --prefix server</code>. A run costs about $0.05 per question.
+          Each run asks the test questions in <code>server/eval/cases.json</code>, and reported answers added to the eval set, through Prism the way a
+          person would, and checks the answer against a query that works out the right figure from today's data. Run it after any change to the
+          rules file, the prompt or the models{canRun ? ' (Run accuracy test, above)' : ''}, or with <code>npm run eval --prefix server</code>.
+          A question costs about $0.03.
         </p>
         {!data.runs.length ? <div className="muted small">No runs yet.</div> : (
           <div className="admin-table-wrap"><table className="rows">
@@ -161,7 +177,7 @@ export default function AccuracyPanel() {
         <section className="admin-card">
           <h2>Run #{run}</h2>
           <p className="note">Failures first. Click a question to see Prism's answer, the expected figures and the queries it ran.</p>
-          <RunDetail id={run} />
+          <RunDetail id={run} version={run === following.id ? version : 0} />
         </section>
       )}
     </>
