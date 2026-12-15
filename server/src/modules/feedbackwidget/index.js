@@ -14,7 +14,8 @@
 import { Router } from 'express';
 import { createHmac } from 'node:crypto';
 
-const APP_KEY = 'akanksha-ai';
+// Prism's key in the feedback service; the same value is data-app in client/index.html.
+const APP_KEY = '0729cdabc3cadbe44dd49852d4f267955e954009b2f2ef00b7';
 const TOKEN_MINUTES = 10;
 
 const b64url = (input) =>

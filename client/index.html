@@ -28,9 +28,13 @@
 
       %BASE_URL% is replaced by Vite at build time: "/" locally, "/akanksha-ai/" in
       production. A root-relative path would be wrong under the production sub-path.
+
+      The widget address (src below) is filled in at build time from FEEDBACK_WIDGET_URL in the
+      root .env (client/vite.config.js, feedbackWidgetUrl). Unset, it is
+      /feedback-api/v1/widget.js, which nginx serves on the production host.
     -->
-    <script src="/feedback-api/v1/widget.js" defer
-            data-app="akanksha-ai"
+    <script src="__FEEDBACK_WIDGET_URL__" defer
+            data-app="0729cdabc3cadbe44dd49852d4f267955e954009b2f2ef00b7"
             data-token-url="%BASE_URL%api/modules/feedbackwidget/token"></script>
   </body>
 </html>
