@@ -29,7 +29,7 @@ const catalogs = new Map(); // role, the person's own access list and finance ac
 // 16 Nov 2026; the rest inferred the same day from table names, row counts and last-update times. Inferred lines are
 // a best reading, not confirmed by the data owners: correct them here when one is wrong.
 export const DB_HINTS = {
-  AFDW: 'main data warehouse and the current source for schools, students, enrolment, attendance and assessments (BOY/MOY/EOY, RAZ), and for employees and staff (headcount, joiners, leavers, attrition); attendance covers 2023-24 onwards; use it for any school or student question about those years or with no year given; its consultant_* tables are old copies, never use it for consultant questions',
+  AFDW: 'main data warehouse and the current source for schools, students, enrolment, attendance and assessments (BOY/MOY/EOY, RAZ), and for employees and staff (headcount, joiners, leavers, attrition); attendance covers 2023-24 onwards; use it for any school or student question about those years or with no year given; it holds no inventory of devices or equipment, those questions go to fams_mysql_dev; its consultant_* tables are old copies, never use it for consultant questions',
   tether_forms: 'IT visit forms submitted by the technology team; its employees view is only a lookup for those forms, so employee, staff and attrition questions go to AFDW',
   Netsuite: 'historical student and attendance records from 2003-04 to 2023-24; use it only for attendance or student questions about academic years before 2023-24',
   akanksha_production: 'live alumni tracking, and the database every alumni question goes to (it also reads the alumni_connect database): alumni profiles, college and course by year, graduation, employment and income after school; no school assessments or attendance',
@@ -40,7 +40,9 @@ export const DB_HINTS = {
   pazy: 'Pazy spend management: vendor invoices and their approval trail, employee expenses and reimbursements, corporate cards, purchase orders and tags',
   IT_helpdesk: 'IT helpdesk tickets with status, assignment, turnaround (TAT) events and SLA settings, plus the school-to-engineer mapping',
   TimeTable: 'school timetables: teachers, subjects, classes, period slots and teacher assignments per school',
-  fams_mysql_dev: 'fixed asset management (development database): assets with IT details, locations, allocations, movements, repairs and verification cycles',
+  // Named _dev, but it is the asset register in use (user, 23 Dec 2026: "any asset or IT asset question" goes here).
+  // Before, this line said "development database" and named no device, and "Give me number of Ipads in ABMPS" went to AFDW.
+  fams_mysql_dev: 'the asset register, and the only source for any question about assets, IT assets, equipment, devices or inventory, also when the question names a school: how many iPads, tablets, laptops, desktops, iMacs, projectors, printers, televisions, monitors, routers, access points, switches or UPS units a school or office has, each item with its type, make, model, serial number, asset tag, condition and location; asset verification rounds and movements between locations. Not helpdesk tickets (IT_helpdesk) and not IT visit forms (tether_forms)',
   consultant_mgmt: 'consultant management, and the only source for any question about consultants: consultants, engagements and rates, work reports, invoices and approvals',
   consultant_mgmt_test: 'test copy of consultant management with almost no data; do not use unless the question names it',
   // Words taken from the screens of the Donor 360 app, which this database is behind (11 Dec 2026).
