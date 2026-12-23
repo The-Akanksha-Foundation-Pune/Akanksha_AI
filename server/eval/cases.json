@@ -307,6 +307,28 @@
       "database_expected": "dr_workspace",
       "uses_tables": ["commitments"],
       "why": "11 Dec 2026: which donors support a school is a donor relations question (commitments.program), though it names a school and could be taken for a school-data question."
+    },
+    {
+      "id": "assets-ipads-abmps-auto",
+      "tags": ["assets", "routing"],
+      "database": "auto",
+      "question": "Give me number of Ipads in ABMPS",
+      "reference_database": "fams_mysql_dev",
+      "reference_sql": "SELECT COUNT(*) AS ipads FROM assets a JOIN asset_types t ON t.id = a.asset_type_id JOIN locations l ON l.id = a.current_location_id WHERE a.deleted_at IS NULL AND t.name = 'iPad' AND l.location_code = 'ABMPS'",
+      "expect": {},
+      "database_expected": "fams_mysql_dev",
+      "uses_tables": ["assets"],
+      "why": "23 Dec 2026: the Auto picker sent this to AFDW (ABMPS is a school, and the asset register was described as a development database with no device named), and Prism answered that it holds no device inventory. Asset questions go to fams_mysql_dev. iPad and Tablet are separate types: ABMPS had 12 iPads and 200 Lenovo tablets that day."
+    },
+    {
+      "id": "assets-laptops-total",
+      "tags": ["assets"],
+      "database": "fams_mysql_dev",
+      "question": "How many laptops are in the asset register?",
+      "reference_sql": "SELECT COUNT(*) AS laptops FROM assets a JOIN asset_types t ON t.id = a.asset_type_id WHERE a.deleted_at IS NULL AND t.name = 'Laptop'",
+      "expect": {},
+      "uses_tables": ["assets"],
+      "why": "Removed items stay in assets with deleted_at set (349 of 7,029 on 23 Dec 2026) and must be left out."
     }
   ]
 }

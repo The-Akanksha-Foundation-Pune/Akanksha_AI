@@ -19,7 +19,7 @@ export const DB_LABELS = {
   consultant_mgmt_test: 'Consultant Management (test)',
   TimeTable: 'School Timetables',
   events_app: 'Events Calendar',
-  fams_mysql_dev: 'Fixed Assets (test)',
+  fams_mysql_dev: 'Asset Register',
 };
 
 export const dbLabel = (name) => DB_LABELS[name] || name || '';

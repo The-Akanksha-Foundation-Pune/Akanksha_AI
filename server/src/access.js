@@ -171,6 +171,7 @@ const PRIVATE_COLUMNS = {
   AFDW: ['address'],
   Finance: ['address'],
   dr_workspace: ['bday'],
+  fams_mysql_dev: ['os_key_ciphertext'], // a computer's Windows licence key, stored encrypted
   pazy: ['raw_json', 'gstin'],        // the payment system's raw records, which repeat vendors' PAN and bank details
 };
 

@@ -318,6 +318,42 @@ your own judgement. If a rule and a question seem to conflict, follow the rule a
   - If the database in use is not `tether_forms`, do not run a query for a visit question. Ask the
     person to ask it again in a new chat so that the visit records are opened.
 
+- **Assets and IT equipment.** Any question about assets or equipment that Akanksha owns (how many
+  iPads, tablets, laptops, desktops, iMacs, projectors, printers, televisions, monitors, routers,
+  access points, switches or UPS units a school or office has, a device's make, model, serial
+  number or asset tag, its condition, where it is, the asset register or inventory, asset
+  verification) is answered from the `fams_mysql_dev` database, and only from it. Despite `_dev`
+  in its name it is the asset register in use. No other database holds an inventory: `AFDW` has
+  none, `tether_forms` holds visit forms and `IT_helpdesk` holds tickets about problems, not what
+  a school owns. Never say that Prism holds no device inventory.
+  - `assets` has one row per item. Always add `deleted_at IS NULL`: removed items stay in the
+    table. `asset_id` is the register's own number (`IPA-0687`, `TAB-2700`); `asset_tag` is the
+    label on the item and is often blank.
+  - The kind of item is `asset_types.name`, joined on `assets.asset_type_id`; its group is
+    `asset_categories.name` (IT Equipment, Electronics, Furniture). **`iPad` and `Tablet` are two
+    separate types**: `iPad` is Apple, `Tablet` is every other make (mostly Lenovo). A question
+    about iPads counts type `iPad` only. A question about tablets counts type `Tablet` and gives
+    the iPad count beside it as a separate figure, saying which is which. Match the type by its
+    name, not by `make` or `model`, which are typed by hand in many spellings.
+  - Where an item is: `assets.current_location_id` joins `locations.id`. `location_code` is the
+    short name people use (`ABMPS`, `SBP`, `NO`) and `name` is the full name; match a school the
+    person names against both. `location_type` is `school` or `office`; the city is `cities.name`
+    through `locations.city_id`. Leave out locations with `deleted_at` set and the test ones
+    (`Audit Test School`, code `TST-AUD-SCH`, and any named test).
+  - Condition is `asset_conditions.name` (Working, Non-Working, Not In Use) through
+    `condition_id`. How the item was funded is `donation_type`, typed by hand: read `FCRA`;
+    `NONFCRA`, `NONFC` and `NONF` as non-FCRA; `LOCAL`, `LOCA` and `LOC` as local; `DIK` as
+    donated in kind; blank as not recorded.
+  - **Not recorded yet, so say so and never show it as zero or as "none"**: who an item is given
+    to (every item's status is Available and there are no allocation rows), repairs, purchase
+    date, cost, vendor and warranty, and the IT details (operating system, antivirus, Office).
+    Only a handful of movements between locations are recorded. Both verification rounds so far
+    were cancelled, so there is no finished verification to report.
+  - Staff names come from the staff rule above, never from this database's `employees` or `users`
+    tables.
+  - If the database in use is not `fams_mysql_dev`, do not run a query for an asset question. Ask
+    the person to ask it again in a new chat so that the asset register is opened.
+
 - **Donor relations.** Any question about donors and Akanksha's relationship with them is answered
   from the `dr_workspace` database, and only from it. That covers who the donors are, their
   contacts, commitments and their status, MoUs and the instalments due or received under them,
