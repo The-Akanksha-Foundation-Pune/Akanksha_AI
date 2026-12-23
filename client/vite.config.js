@@ -6,6 +6,19 @@ import { fileURLToPath } from 'node:url'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+// Where the browser loads the feedback widget from: FEEDBACK_WIDGET_URL in the root .env
+// (e.g. http://localhost:4200/v1/widget.js). Unset, the same-host path nginx serves in
+// production. Only an http(s) address or a path starting with "/" is accepted, so the
+// value cannot break out of the src attribute.
+function feedbackWidgetUrl(env) {
+  const fallback = '/feedback-api/v1/widget.js'
+  const value = String(env.FEEDBACK_WIDGET_URL || '').trim()
+  if (!value) return fallback
+  if (/^(https?:\/\/|\/)[^\s"'<>]*$/.test(value)) return value
+  console.warn(`FEEDBACK_WIDGET_URL is not an http(s) address or a path; using ${fallback}`)
+  return fallback
+}
+
 export default defineConfig(({ mode }) => {
   // Local API port comes from the root .env. macOS AirPlay often holds 5000.
   const env = loadEnv(mode, rootDir, '')
@@ -17,7 +30,17 @@ export default defineConfig(({ mode }) => {
   return {
     // Production is served under a sub-path (deploy/deploy.sh builds with VITE_BASE_PATH=/akanksha-ai/).
     base: process.env.VITE_BASE_PATH || '/',
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        name: 'feedback-widget-url',
+        // 'pre': before Vite reads the page's script tags, or it trips over the placeholder.
+        transformIndexHtml: {
+          order: 'pre',
+          handler: (html) => html.replaceAll('__FEEDBACK_WIDGET_URL__', feedbackWidgetUrl(env)),
+        },
+      },
+    ],
     server: {
       proxy: {
         '/api': `http://localhost:${apiPort}`,

@@ -9,6 +9,15 @@ import { scopeFor } from '../../access.js';
 const router = Router();
 router.use(requireRole('admin'));
 
+// What a model call in api_requests was for, when it is not part of an answer: '' for an answer's rounds (they have a
+// message), 'Auto picker' and 'nightly review' by the stop_reason label those modules write, and 'slides and pages'
+// for the export plans and Redesign chat, which carry the person but no message.
+const CALL_USE = `(CASE WHEN r.message_id IS NOT NULL THEN ''
+  WHEN r.stop_reason LIKE 'autodb:%' THEN 'Auto picker'
+  WHEN r.stop_reason LIKE 'review:%' OR r.stop_reason LIKE 'suggest:%' THEN 'nightly review'
+  WHEN r.user_id IS NOT NULL AND r.round_no = 1 AND r.stop_reason <> 'tool_use' AND r.created_at >= '2026-12-08' THEN 'slides and pages'
+  ELSE 'other' END)`; // slides and page plans (export module, since 8 Dec 2026): one round, a person, no message
+
 // GET /api/modules/admin/summary?days=30
 router.get('/summary', async (req, res) => {
   const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
@@ -19,20 +28,26 @@ router.get('/summary', async (req, res) => {
               SUM(input_tokens + cache_read_tokens + cache_write_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
               SUM(thinking_tokens) AS thinking_tokens, ROUND(SUM(cost_usd), 4) AS cost_usd
          FROM v_daily_usage WHERE day >= CURDATE() - INTERVAL ? DAY GROUP BY day ORDER BY day`, [days]);
+    // Model calls that are not part of an answer have their own rows (11 Dec 2026, when the Auto picker's calls began
+    // to be recorded): per answer and per person figures cover answers only, and the latency and cache-hit tiles
+    // describe answer calls, as before.
     const [byModel] = await pool.query(
-      `SELECT r.model, COUNT(*) AS requests, COUNT(DISTINCT r.message_id) AS answers, ROUND(SUM(r.cost_usd), 4) AS cost_usd,
+      `SELECT CASE WHEN ${CALL_USE} = '' THEN r.model ELSE CONCAT(r.model, ' · ', ${CALL_USE}) END AS model,
+              COUNT(*) AS requests, COUNT(DISTINCT r.message_id) AS answers, ROUND(SUM(r.cost_usd), 4) AS cost_usd,
               ROUND(SUM(r.cost_usd) / NULLIF(COUNT(DISTINCT r.message_id), 0), 4) AS cost_per_answer, ROUND(AVG(r.latency_ms)) AS avg_latency_ms
-         FROM api_requests r WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY r.model ORDER BY cost_usd DESC`, [days]);
+         FROM api_requests r WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY 1 ORDER BY cost_usd DESC`, [days]);
     const [byUser] = await pool.query(
-      `SELECT COALESCE(u.email, '(not signed in)') AS user, COUNT(*) AS requests, COUNT(DISTINCT r.conversation_id) AS conversations,
+      `SELECT COALESCE(u.email, CASE WHEN ${CALL_USE} IN ('', 'slides and pages') THEN '(not signed in)' ELSE CONCAT('Prism: ', ${CALL_USE}) END) AS user,
+              COUNT(*) AS requests, COUNT(DISTINCT r.conversation_id) AS conversations,
               SUM(r.input_tokens + r.cache_read_tokens + r.cache_write_tokens) AS input_tokens, SUM(r.output_tokens) AS output_tokens,
               ROUND(SUM(r.cost_usd), 4) AS cost_usd, MAX(r.created_at) AS last_request
          FROM api_requests r LEFT JOIN users u ON u.id = r.user_id
-        WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY u.email ORDER BY cost_usd DESC`, [days]);
+        WHERE r.created_at >= CURDATE() - INTERVAL ? DAY GROUP BY 1 ORDER BY cost_usd DESC`, [days]);
     const [[totals]] = await pool.query(
       `SELECT COUNT(*) AS requests, COUNT(DISTINCT conversation_id) AS conversations, COUNT(DISTINCT message_id) AS answers,
-              ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(AVG(latency_ms)) AS avg_latency_ms,
-              ROUND(100 * SUM(cache_read_tokens) / NULLIF(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0), 1) AS cache_hit_pct
+              ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(AVG(CASE WHEN message_id IS NOT NULL THEN latency_ms END)) AS avg_latency_ms,
+              ROUND(100 * SUM(CASE WHEN message_id IS NOT NULL THEN cache_read_tokens END)
+                / NULLIF(SUM(CASE WHEN message_id IS NOT NULL THEN input_tokens + cache_read_tokens + cache_write_tokens END), 0), 1) AS cache_hit_pct
          FROM api_requests WHERE created_at >= CURDATE() - INTERVAL ? DAY`, [days]);
     const [[fb]] = await pool.query(
       `SELECT COUNT(*) AS total, SUM(rating = 1) AS up, SUM(rating = -1) AS down FROM feedback WHERE created_at >= CURDATE() - INTERVAL ? DAY`, [days]);
@@ -97,6 +112,7 @@ const EDITABLE = [
   { key: 'review.effort', group: 'Nightly review', label: 'How hard it thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'low', help: 'Higher catches subtler mistakes and costs more.' },
   { key: 'review.max_answers', group: 'Nightly review', label: 'Answers per night, at most', kind: 'number', def: 150, min: 1, max: 1000, help: 'A busy day has about 110 answers. Answers beyond this are not reviewed.' },
   { key: 'review.max_usd', group: 'Nightly review', label: 'Spend per night, at most (USD)', kind: 'number', def: 3, min: 1, max: 50, help: 'The run stops when it has spent this much.' },
+  { key: 'eval.max_usd', group: 'Accuracy test', label: 'Spend per accuracy test, at most (USD)', kind: 'number', def: 5, min: 1, max: 50, help: 'A test whose estimate is above this is refused, and a running test stops asking new questions once it has spent this much. A test of every question cost about $0.60 to $0.90 in December 2026.' },
   { key: 'answers.cache_hours', group: 'Answers', label: 'Reuse an identical answer for (hours)', kind: 'number', def: 24, min: 0, max: 168, help: 'If the same person asks the exact same question on the same database within this window, the earlier answer is shown again at no cost. 0 turns it off.' },
   { key: 'export.smart_slides', group: 'Answers', label: 'Slides and pages: read the answer first', kind: 'boolean', def: 1, help: 'When someone clicks Download as slides or Download / Open as page, one short model call reads the answer in its chat and plans it (titles, key figures, look). Off: the deck or page is cut from the answer\'s own headings, with no model call. The call is charged to the person\'s credit.' },
   { key: 'export.page_effort', group: 'Answers', label: 'Pages: how hard the model thinks', kind: 'select', options: ['low', 'medium', 'high'], def: 'medium', help: 'When someone opens or downloads a page made from an answer, the model thinks about the reader and the shape of the data before it designs the page. Higher takes longer (medium: about 15 to 40 seconds) and costs a little more; low is closest to the slides.' },
@@ -119,7 +135,7 @@ const EDITABLE = [
   { key: 'learned.auto_approve', group: 'Learning', label: 'Thumbs up approves at once', kind: 'boolean', def: 1, help: 'On: a thumbs up makes the question and SQL usable as an example immediately. Off: it waits in the approval queue below.' },
   { key: 'learned.max_examples', group: 'Learning', label: 'Examples per question', kind: 'number', def: 3, min: 0, max: 10, help: 'How many confirmed past questions Claude is shown for a similar new question.' },
 ];
-const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Launch film', 'Learning', 'Alerts'];
+const GROUPS = ['Prompt limits', 'Credits', 'Model', 'Answers', 'Voice', 'Launch film', 'Learning', 'Alerts', 'Nightly review', 'Accuracy test'];
 
 function normalise(def, raw) {
   if (def.kind === 'boolean') return raw === true || raw === 1 || raw === '1' || raw === 'true' ? '1' : '0';
@@ -200,6 +216,12 @@ router.post('/scope', requireSuperAdmin, async (req, res) => {
         [key, JSON.stringify(list), `Tables the model may query in ${database}`, req.user.id],
       );
     }
+    // When the scope last changed, kept apart from the scope row (which "all tables" deletes), so answer reuse
+    // skips answers given with other tables in view (findRecentAnswer).
+    await appPool().query(
+      'INSERT INTO app_settings (setting_key, setting_value, description, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP',
+      [`scope_changed.${database}`, new Date().toISOString(), `When the table scope of ${database} last changed`, req.user.id],
+    );
     await allSettings(true);
     res.json({ ok: true });
   } catch (err) {

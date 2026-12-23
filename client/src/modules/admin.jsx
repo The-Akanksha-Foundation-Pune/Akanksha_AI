@@ -183,8 +183,8 @@ export default function AdminPage({ user, databases }) {
             <Tile k="Spend" v={money(t.cost_usd)} s={`${num(t.requests)} API calls`} />
             <Tile k="Answers" v={num(t.answers)} s={`${num(t.conversations)} chats`} />
             <Tile k="Thumbs up rate" v={upRate == null ? '—' : `${upRate}%`} s={`${fb.up} up · ${fb.down} down`} />
-            <Tile k="Cache hit" v={t.cache_hit_pct == null ? '—' : `${t.cache_hit_pct}%`} s="of input tokens served from cache" />
-            <Tile k="Avg latency" v={t.avg_latency_ms ? `${(t.avg_latency_ms / 1000).toFixed(1)}s` : '—'} s="per API call" />
+            <Tile k="Cache hit" v={t.cache_hit_pct == null ? '—' : `${t.cache_hit_pct}%`} s="of answers' input tokens read from cache" />
+            <Tile k="Avg latency" v={t.avg_latency_ms ? `${(t.avg_latency_ms / 1000).toFixed(1)}s` : '—'} s="per model call for an answer" />
             <Tile k="Queries" v={num(data.sql.runs)} s={`${num(data.sql.failed)} failed · avg ${data.sql.avg_ms || 0} ms`} />
           </div>
           <div className="admin-grid">
@@ -291,7 +291,7 @@ export default function AdminPage({ user, databases }) {
               <Table cols={[{ k: 'user', h: 'User' }, { k: 'requests', h: 'Calls', num: 1 }, { k: 'conversations', h: 'Chats', num: 1 }, { k: 'cost_usd', h: 'USD', num: 1, f: (r) => money(r.cost_usd) }, { k: 'last_request', h: 'Last', f: (r) => when(r.last_request) }]} rows={data.byUser} />
             </Section>
             <Section title="By model" note="Which model answered. Simple questions go to the cheaper models; harder ones to the stronger model.">
-              <Table cols={[{ k: 'model', h: 'Model' }, { k: 'answers', h: 'Answers', num: 1 }, { k: 'requests', h: 'Calls', num: 1 }, { k: 'cost_usd', h: 'USD', num: 1, f: (r) => money(r.cost_usd) }, { k: 'cost_per_answer', h: 'Per answer', num: 1, f: (r) => money(r.cost_per_answer) }, { k: 'avg_latency_ms', h: 'Avg s', num: 1, f: (r) => (Number(r.avg_latency_ms) / 1000).toFixed(1) }]} rows={data.byModel} />
+              <Table cols={[{ k: 'model', h: 'Model' }, { k: 'answers', h: 'Answers', num: 1 }, { k: 'requests', h: 'Calls', num: 1 }, { k: 'cost_usd', h: 'USD', num: 1, f: (r) => money(r.cost_usd) }, { k: 'cost_per_answer', h: 'Per answer', num: 1, f: (r) => (r.cost_per_answer == null ? '—' : money(r.cost_per_answer)) }, { k: 'avg_latency_ms', h: 'Avg s', num: 1, f: (r) => (Number(r.avg_latency_ms) / 1000).toFixed(1) }]} rows={data.byModel} />
             </Section>
             <Section title="Slowest queries" note="Top 10 by duration.">
               <Table cols={[{ k: 'duration_ms', h: 'ms', num: 1 }, { k: 'row_count', h: 'Rows', num: 1 }, { k: 'database_name', h: 'DB' }, { k: 'sql_text', h: 'SQL', f: (r) => <code className="sql">{r.sql_text}</code>, title: (r) => r.sql_text }, { k: 'email', h: 'User' }]} rows={data.slowest} />
@@ -305,7 +305,8 @@ export default function AdminPage({ user, databases }) {
         {tab === 'accuracy' && user.isSuperAdmin && <ReportsPanel />}
         {tab === 'accuracy' && user.isSuperAdmin && <NightlyReview />}
         {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Nightly review']} title="Nightly review settings" />}
-        {tab === 'accuracy' && <AccuracyPanel />}
+        {tab === 'accuracy' && <AccuracyPanel canRun={user.isSuperAdmin} />}
+        {tab === 'accuracy' && user.isSuperAdmin && <SettingsPanel canEdit onSaved={load} only={['Accuracy test']} title="Accuracy test settings" />}
         {tab === 'questions' && user.isSuperAdmin && <QuestionsPanel />}
 
         {tab === 'settings' && <SettingsPanel canEdit={user.isSuperAdmin} onSaved={load} only={['Model', 'Answers', 'Voice', 'Launch film', 'Alerts']} title="Settings" />}
